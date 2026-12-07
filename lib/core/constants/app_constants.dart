@@ -2,7 +2,7 @@
 class AppConstants {
   const AppConstants._();
 
-  static const String appName = 'Yose-ue Music Player';
+  static const String appName = 'Bonsai Music Player';
 
   /// Displayed in Settings → About; keep in sync with `pubspec.yaml`.
   static const String appVersion = '0.3.24';

@@ -18,7 +18,7 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.musicplayer.music_player"
+        applicationId = "com.bonsai.musicplayer"
         ndk {
             abiFilters.add("arm64-v8a")
         }

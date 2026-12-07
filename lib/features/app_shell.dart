@@ -338,7 +338,7 @@ class _HomePageState extends ConsumerState<_HomePage> {
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Yose-ue'),
+        title: const Text('Bonsai'),
         actions: [
           IconButton(
             tooltip: 'Import music',

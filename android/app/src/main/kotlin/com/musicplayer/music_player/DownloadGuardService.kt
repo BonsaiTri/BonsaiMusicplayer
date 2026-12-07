@@ -41,7 +41,7 @@ class DownloadGuardService : Service() {
                 CHANNEL_ID,
                 "Downloads",
                 NotificationManager.IMPORTANCE_LOW
-            ).apply { description = "Shown while Yose-ue is downloading tracks" }
+            ).apply { description = "Shown while Bonsai is downloading tracks" }
         )
 
         val openApp = PendingIntent.getActivity(
@@ -53,7 +53,7 @@ class DownloadGuardService : Service() {
 
         val notification = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Yose-ue Music Player")
+            .setContentTitle("Bonsai Music Player")
             .setContentText("Downloading tracks\u2026")
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_PROGRESS)
