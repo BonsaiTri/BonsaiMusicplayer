@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#E0CFA0"/>
+      <stop offset="0.65" stop-color="#E6D6AB"/>
+      <stop offset="1" stop-color="#D2B48C"/>
+    </linearGradient>
+    <linearGradient id="canopy" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8FBC8F"/>
+      <stop offset="1" stop-color="#6B8E23"/>
+    </linearGradient>
+    <linearGradient id="paddyBack" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#A9C961"/>
+      <stop offset="1" stop-color="#93B54E"/>
+    </linearGradient>
+    <linearGradient id="paddyMid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8FBC8F"/>
+      <stop offset="1" stop-color="#7AA87A"/>
+    </linearGradient>
+    <linearGradient id="paddyFront" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6B8E23"/>
+      <stop offset="1" stop-color="#5A7A1D"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#sky)"/>
+  <ellipse cx="512" cy="620" rx="560" ry="70" fill="#E0CFA0" opacity="0.55"/>
+</svg>

@@ -467,7 +467,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           Center(
             child: ClipRRect(
               borderRadius: BorderRadius.circular(12),
-              child: Image.asset('assets/logo/logo.jpg',
+              child: Image.asset('assets/logo/logo.png',
                   height: 96, width: 96, fit: BoxFit.cover),
             ),
           ),

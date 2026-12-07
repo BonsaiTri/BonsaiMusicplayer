@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#E0CFA0"/>
+      <stop offset="0.65" stop-color="#E6D6AB"/>
+      <stop offset="1" stop-color="#D2B48C"/>
+    </linearGradient>
+    <linearGradient id="canopy" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8FBC8F"/>
+      <stop offset="1" stop-color="#6B8E23"/>
+    </linearGradient>
+    <linearGradient id="paddyBack" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#A9C961"/>
+      <stop offset="1" stop-color="#93B54E"/>
+    </linearGradient>
+    <linearGradient id="paddyMid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8FBC8F"/>
+      <stop offset="1" stop-color="#7AA87A"/>
+    </linearGradient>
+    <linearGradient id="paddyFront" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6B8E23"/>
+      <stop offset="1" stop-color="#5A7A1D"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Misty sky -->
+  <rect width="1024" height="1024" fill="url(#sky)"/>
+
+  <!-- Warm sunset sun -->
+  <circle cx="700" cy="330" r="176" fill="#F4A460" opacity="0.18"/>
+  <circle cx="700" cy="330" r="150" fill="#F4A460"/>
+
+  <!-- Distant mist band -->
+  <ellipse cx="512" cy="620" rx="560" ry="70" fill="#E0CFA0" opacity="0.55"/>
+
+  <!-- Terraced rice paddies (back to front) -->
+  <path d="M0 640 Q 256 585 512 625 T 1024 615 L 1024 1024 L 0 1024 Z" fill="url(#paddyBack)"/>
+  <path d="M0 640 Q 256 585 512 625 T 1024 615" fill="none" stroke="#E0CFA0" stroke-width="14" opacity="0.5"/>
+  <path d="M0 760 Q 300 700 620 745 T 1024 735 L 1024 1024 L 0 1024 Z" fill="url(#paddyMid)"/>
+  <path d="M0 760 Q 300 700 620 745 T 1024 735" fill="none" stroke="#E0CFA0" stroke-width="14" opacity="0.45"/>
+  <path d="M0 885 Q 340 820 680 868 T 1024 860 L 1024 1024 L 0 1024 Z" fill="url(#paddyFront)"/>
+  <path d="M0 885 Q 340 820 680 868 T 1024 860" fill="none" stroke="#5C4033" stroke-width="10" opacity="0.25"/>
+
+  <!-- Rock -->
+  <path d="M330 700 q 20 -46 66 -40 q 44 6 50 44 l -8 18 l -100 2 Z" fill="#708090"/>
+  <path d="M340 690 q 18 -34 54 -30 q 34 5 40 32 Z" fill="#8593A2" opacity="0.6"/>
+
+  <!-- Bonsai trunk -->
+  <path d="M470 706
+           C 452 640 470 596 430 545
+           C 408 517 400 495 404 468
+           C 428 492 448 512 470 520
+           C 462 470 470 430 500 396
+           C 512 430 512 470 506 506
+           C 540 486 574 470 620 466
+           C 596 500 566 528 528 548
+           C 540 590 536 640 552 706
+           Z" fill="#5C4033"/>
+  <!-- Branch accent -->
+  <path d="M506 506 C 560 470 610 452 668 448 C 630 478 580 505 528 522 Z" fill="#5C4033"/>
+
+  <!-- Canopy pads -->
+  <g>
+    <ellipse cx="392" cy="420" rx="128" ry="72" fill="url(#canopy)"/>
+    <ellipse cx="352" cy="392" rx="86" ry="44" fill="#A9C961" opacity="0.55"/>
+    <ellipse cx="560" cy="350" rx="150" ry="84" fill="url(#canopy)"/>
+    <ellipse cx="520" cy="318" rx="96" ry="48" fill="#A9C961" opacity="0.55"/>
+    <ellipse cx="700" cy="430" rx="110" ry="62" fill="url(#canopy)"/>
+    <ellipse cx="668" cy="404" rx="70" ry="36" fill="#A9C961" opacity="0.5"/>
+    <ellipse cx="480" cy="470" rx="90" ry="46" fill="#6B8E23"/>
+  </g>
+
+  <!-- Sun glow over canopy edge (serene depth) -->
+  <circle cx="700" cy="330" r="150" fill="#F4A460" opacity="0.12"/>
+</svg>

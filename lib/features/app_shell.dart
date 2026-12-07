@@ -387,7 +387,7 @@ class _HomePageState extends ConsumerState<_HomePage> {
           children: [
             ClipRRect(
               borderRadius: BorderRadius.circular(16),
-              child: Image.asset('assets/logo/logo.jpg', height: 140, fit: BoxFit.cover),
+              child: Image.asset('assets/logo/logo.png', height: 140, fit: BoxFit.cover),
             ),
             const SizedBox(height: 24),
             Text('Welcome to ${AppConstants.appName}',
@@ -434,7 +434,7 @@ class _HomePageState extends ConsumerState<_HomePage> {
               children: [
                 ClipRRect(
                   borderRadius: BorderRadius.circular(12),
-                  child: Image.asset('assets/logo/logo.jpg',
+                  child: Image.asset('assets/logo/logo.png',
                       height: 56, width: 56, fit: BoxFit.cover),
                 ),
                 const SizedBox(width: 16),
