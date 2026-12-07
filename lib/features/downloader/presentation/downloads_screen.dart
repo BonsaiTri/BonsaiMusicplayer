@@ -6,10 +6,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:music_player/app/bootstrap.dart';
 import 'package:music_player/database/database.dart';
-import 'package:music_player/core/logging/app_logger.dart';
 import 'package:music_player/features/downloader/domain/download_engine.dart';
-import 'package:music_player/features/downloader/domain/yt_dlp.dart';
-import 'package:music_player/features/downloader/domain/youtube_resolver.dart';
 
 /// Persistent download queue and history.
 ///
@@ -36,13 +33,7 @@ class DownloadsScreen extends ConsumerStatefulWidget {
 class _DownloadsScreenState extends ConsumerState<DownloadsScreen>
     with SingleTickerProviderStateMixin {
   final TextEditingController _urlController = TextEditingController();
-  final TextEditingController _searchController = TextEditingController();
-  late final TabController _tabController;
-  final GlobalKey _linkListAnchor = GlobalKey();
-  final GlobalKey _ytListAnchor = GlobalKey();
   bool _adding = false;
-  bool _searching = false;
-  List<YtDlpEntry> _searchResults = const [];
   List<DownloadTask> _active = const [];
   List<DownloadTask> _queued = const [];
   List<DownloadTask> _paused = const [];
@@ -52,7 +43,6 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(vsync: this, length: 2);
     _load();
     // Live updates: the engine persists progress to the database, and this
     // stream is re-emitted on every change.
@@ -69,73 +59,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen>
   void dispose() {
     _activeSub?.cancel();
     _urlController.dispose();
-    _searchController.dispose();
-    _tabController.dispose();
     super.dispose();
-  }
-
-  /// After a successful queue, scroll the current tab's list so the
-  /// queue/history is visible again.
-  void _returnToQueue() {
-    if (!mounted) return;
-    final anchor = _tabController.index == 0 ? _linkListAnchor : _ytListAnchor;
-    final ctx = anchor.currentContext;
-    if (ctx == null) return;
-    Scrollable.ensureVisible(ctx,
-        alignment: 0.0, duration: const Duration(milliseconds: 300));
-  }
-
-  /// Searches YouTube (via yt-dlp's `ytsearch` extractor) and shows the
-  /// results; tapping one queues it for download.
-  Future<void> _searchYouTube() async {
-    final q = _searchController.text.trim();
-    if (q.isEmpty || _searching) return;
-    AppLogger.info('YT search tapped: "$q"', tag: 'download');
-    setState(() {
-      _searching = true;
-      _searchResults = const [];
-    });
-    try {
-      final results =
-          await ref.read(appDepsProvider).downloader.searchYouTube(q);
-      if (!mounted) return;
-      AppLogger.info('YT search done: ${results.length} results', tag: 'download');
-      setState(() => _searchResults = results);
-      if (results.isEmpty) _showSnack('No YouTube results found.');
-    } catch (e) {
-      AppLogger.error('YT search failed: $e', tag: 'download');
-      _showSnack('YouTube search failed: $e');
-    } finally {
-      if (mounted) setState(() => _searching = false);
-    }
-  }
-
-  /// Fixes every failed download in one action: transient failures are
-  /// re-queued, and dead videos are replaced by their top available
-  /// version on YouTube.
-  Future<void> _rescueFailed() async {
-    setState(() => _adding = true);
-    try {
-      final result = await ref.read(appDepsProvider).downloader.rescueFailed();
-      await _load();
-      final parts = <String>[];
-      if (result.replaced > 0) {
-        parts.add('queued ${result.replaced} available version' +
-            (result.replaced == 1 ? '' : 's'));
-      }
-      if (result.retried > 0) {
-        parts.add('retried ${result.retried}');
-      }
-      if (result.unresolved > 0) {
-        parts.add('${result.unresolved} had no available version');
-      }
-      _showSnack(
-          parts.isEmpty ? 'No failed downloads to fix' : parts.join(' — '));
-    } catch (e) {
-      _showSnack('Could not process failed downloads: $e');
-    } finally {
-      if (mounted) setState(() => _adding = false);
-    }
   }
 
   /// Re-queues every failed download in one action. Permanently dead
@@ -197,36 +121,6 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen>
     }
   }
 
-  /// Opens a sheet that searches YouTube for other available uploads of a
-  /// song whose original video is dead.
-  Future<void> _suggestVersions(DownloadTask task) async {
-    final result = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => _SuggestVersionsSheet(task: task),
-    );
-    if (result == true && mounted) await _load();
-  }
-
-  Future<void> _queueSearchResult(YtDlpEntry entry) async {
-    AppLogger.info('YT search result tapped: "${entry.title}"', tag: 'download');
-    try {
-      final summary =
-          await ref.read(appDepsProvider).downloader.queueYouTube(entry.watchUrl);
-      _showSnack(summary.queued == 1
-          ? '“${entry.title}” queued for download'
-          : 'Queued ${summary.queued} tracks');
-      await _load();
-      _returnToQueue();
-    } on AlreadyDownloadedError catch (e) {
-      _showSnack(e.message);
-    } on AlreadyInQueueError catch (e) {
-      _showSnack(e.message);
-    } catch (e) {
-      _showSnack('Could not queue: $e');
-    }
-  }
-
   /// "Queued N tracks" plus the counts of entries that were already in the
   /// library or could not be queued.
   static String _queueSummaryText(PlaylistQueueSummary summary,
@@ -273,11 +167,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen>
     try {
       final engine = ref.read(appDepsProvider).downloader;
       final path = uri.path.toLowerCase();
-      if (YouTubeResolver.isYouTubeUrl(uri.toString())) {
-        final summary = await engine.queueYouTube(uri.toString());
-        _showSnack(_queueSummaryText(
-            summary, source: 'YouTube playlist', single: 'YouTube track queued'));
-      } else if (path.endsWith('.m3u') || path.endsWith('.m3u8')) {
+      if (path.endsWith('.m3u') || path.endsWith('.m3u8')) {
         final summary = await engine.queuePlaylist(uri.toString());
         _showSnack(_queueSummaryText(
             summary, source: 'playlist', single: 'Track queued'));
@@ -286,7 +176,6 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen>
       }
       _urlController.clear();
       await _load();
-      _returnToQueue();
     } on AlreadyDownloadedError catch (e) {
       _showSnack(e.message);
     } on AlreadyInQueueError catch (e) {
@@ -341,73 +230,14 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen>
           IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
         ],
       ),
-      body: Column(
+      body: ListView(
+        padding: const EdgeInsets.symmetric(vertical: 8),
         children: [
-          TabBar(
-            controller: _tabController,
-            tabs: const [
-              Tab(icon: Icon(Icons.link), text: 'Link'),
-              Tab(icon: Icon(Icons.search), text: 'YouTube'),
-            ],
-          ),
-          Expanded(
-            child: TabBarView(
-              controller: _tabController,
-              children: [_linkTab(deps), _youtubeTab(deps)],
-            ),
-          ),
+          _addForm(),
+          _addFormHint(),
+          ..._taskList(deps),
         ],
       ),
-    );
-  }
-
-  /// "Link" tab: paste a track/playlist/YouTube URL and queue it.
-  Widget _linkTab(dynamic deps) {
-    return ListView(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      children: [
-        _addForm(),
-        _addFormHint(),
-        SizedBox(key: _linkListAnchor),
-        ..._taskList(deps),
-      ],
-    );
-  }
-
-  /// "YouTube" tab: search and tap a result to queue it.
-  Widget _youtubeTab(dynamic deps) {
-    return ListView(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      children: [
-        _searchForm(),
-        if (_searchResults.isNotEmpty)
-          for (final e in _searchResults)
-            ListTile(
-              leading: ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: _SearchThumb(url: e.thumbnail),
-              ),
-              title: Text(e.title,
-                  maxLines: 1, overflow: TextOverflow.ellipsis),
-              subtitle: Text(e.channel ?? 'YouTube',
-                  style: const TextStyle(fontSize: 11)),
-              onTap: () => _queueSearchResult(e),
-              trailing: IconButton(
-                icon: const Icon(Icons.download),
-                tooltip: 'Queue for download',
-                onPressed: () => _queueSearchResult(e),
-              ),
-            ),
-        if (_searchResults.isNotEmpty)
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 0, 16, 4),
-            child: Text(
-                'Tap a result (or the download icon) to queue it.',
-                style: TextStyle(fontSize: 11)),
-          ),
-        SizedBox(key: _ytListAnchor),
-        ..._taskList(deps),
-      ],
     );
   }
 
@@ -468,14 +298,6 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen>
                   tooltip: 'Retry all failed downloads',
                   onPressed: _retryAllFailed,
                 ),
-              if (_history.any((t) =>
-                  t.status == DownloadTaskStatus.failed &&
-                  DownloadEngine.isPermanentFailure(t.error)))
-                IconButton(
-                  icon: const Icon(Icons.auto_fix_high),
-                  tooltip: 'Download an available version of every failed song',
-                  onPressed: _rescueFailed,
-                ),
               IconButton(
                 icon: const Icon(Icons.delete_sweep),
                 tooltip: 'Clear history',
@@ -499,7 +321,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen>
               controller: _urlController,
               keyboardType: TextInputType.url,
               decoration: const InputDecoration(
-                labelText: 'Track URL, playlist (.m3u8), or YouTube link',
+                labelText: 'Track URL or playlist (.m3u8)',
                 prefixIcon: Icon(Icons.link),
                 border: OutlineInputBorder(),
                 isDense: true,
@@ -522,50 +344,13 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen>
     );
   }
 
-  /// YouTube search input row (results are rendered in the tab list).
-  Widget _searchForm() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-      child: Row(
-        children: [
-          Expanded(
-            child: TextField(
-              controller: _searchController,
-              decoration: const InputDecoration(
-                labelText: 'Search YouTube',
-                hintText: 'Artist, song, or channel…',
-                prefixIcon: Icon(Icons.search),
-                border: OutlineInputBorder(),
-                isDense: true,
-              ),
-              onSubmitted: (_) => _searchYouTube(),
-            ),
-          ),
-          const SizedBox(width: 8),
-          FilledButton.tonalIcon(
-            icon: _searching
-                ? const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2))
-                : const Icon(Icons.search),
-            label: const Text('Search'),
-            onPressed: _searching ? null : _searchYouTube,
-          ),
-        ],
-      ),
-    );
-  }
-
   /// Hint below the form explaining what URLs are accepted.
   Widget _addFormHint() {
     return const Padding(
       padding: EdgeInsets.fromLTRB(16, 0, 16, 4),
       child: Align(
         alignment: Alignment.centerLeft,
-        child: Text(
-            'Paste a track URL, an M3U/M3U8 playlist, or a YouTube video/playlist link. ')
-            // YouTube links queue as watch URLs and are resolved at download time.
+        child: Text('Paste a direct track URL or an M3U/M3U8 playlist link.'),
       ),
     );
   }
@@ -601,19 +386,6 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen>
                   ? '${task.error!} · dead source, will not be retried'
                   : task.error!,
               style: const TextStyle(color: Colors.red, fontSize: 11),
-            ),
-          if (isFailed &&
-              DownloadEngine.isPermanentFailure(task.error) &&
-              YouTubeResolver.isYouTubeUrl(task.url))
-            TextButton.icon(
-              onPressed: () => _suggestVersions(task),
-              icon: const Icon(Icons.recommend, size: 16),
-              label: const Text('Suggest an available version',
-                  style: TextStyle(fontSize: 12)),
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: EdgeInsets.zero,
-              ),
             ),
           if (!inFlight &&
               status == DownloadTaskStatus.queued &&
@@ -666,168 +438,5 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen>
       return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
     }
     return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
-  }
-}
-
-/// Bottom sheet offering other available YouTube uploads for a song whose
-/// original video is dead (removed, private, or Premium-only).
-class _SuggestVersionsSheet extends ConsumerStatefulWidget {
-  const _SuggestVersionsSheet({required this.task});
-
-  final DownloadTask task;
-
-  @override
-  ConsumerState<_SuggestVersionsSheet> createState() =>
-      _SuggestVersionsSheetState();
-}
-
-class _SuggestVersionsSheetState extends ConsumerState<_SuggestVersionsSheet> {
-  List<YtDlpEntry>? _entries;
-  String? _error;
-  bool _queuing = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    try {
-      final entries = await ref
-          .read(appDepsProvider)
-          .downloader
-          .suggestAlternatives(widget.task.id);
-      if (!mounted) return;
-      setState(() {
-        if (entries == null) {
-          _error = 'This source is not a YouTube video.';
-        } else {
-          _entries = entries;
-        }
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _error = '$e');
-    }
-  }
-
-  Future<void> _queue(YtDlpEntry entry) async {
-    setState(() => _queuing = true);
-    try {
-      final summary = await ref
-          .read(appDepsProvider)
-          .downloader
-          .queueYouTube(entry.watchUrl);
-      if (!mounted) return;
-      if (summary.queued == 0) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(
-                '“${entry.title}” is already downloaded or in the queue')));
-        return;
-      }
-      // The dead record is superseded by this new download — drop it so
-      // the history stays clean.
-      try {
-        await ref.read(appDepsProvider).downloader.removeTask(widget.task.id);
-      } catch (_) {}
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('“${entry.title}” queued for download')));
-      Navigator.of(context).pop(true);
-    } on AlreadyDownloadedError catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(e.message)));
-      }
-    } on AlreadyInQueueError catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(e.message)));
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Could not queue: $e')));
-      }
-    } finally {
-      if (mounted) setState(() => _queuing = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final entries = _entries;
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text('Original video is unavailable',
-                style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 4),
-            Text('Other available uploads of “${widget.task.title}”',
-                style: Theme.of(context).textTheme.bodySmall),
-            const SizedBox(height: 12),
-            if (_error != null)
-              Text(_error!, style: const TextStyle(color: Colors.red))
-            else if (entries == null)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 24),
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else if (entries.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 24),
-                child:
-                    Text('No other versions found on YouTube.'),
-              )
-            else
-              ...entries.map(
-                (e) => ListTile(
-                  leading: _SearchThumb(url: e.thumbnail),
-                  title: Text(e.title),
-                  subtitle:
-                      e.channel == null || e.channel!.isEmpty
-                          ? null
-                          : Text(e.channel!),
-                  trailing: _queuing
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Icon(Icons.download),
-                  onTap: () => _queue(e),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Remote thumbnail for search results, with a safe placeholder.
-class _SearchThumb extends StatelessWidget {
-  const _SearchThumb({required this.url});
-  final String? url;
-
-  @override
-  Widget build(BuildContext context) {
-    if (url == null || url!.isEmpty) {
-      return const SizedBox(
-          width: 44,
-          height: 44,
-          child: Icon(Icons.music_note, size: 24));
-    }
-    return Image.network(
-      url!,
-      width: 44,
-      height: 44,
-      fit: BoxFit.cover,
-      errorBuilder: (_, __, ___) =>
-          const Icon(Icons.music_note, size: 24),
-    );
   }
 }

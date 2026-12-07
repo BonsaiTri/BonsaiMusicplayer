@@ -199,7 +199,7 @@ class ImportService {
 
   /// Registers an already-downloaded file into the library (atomic import).
   ///
-  /// Downloaded files (e.g. YouTube audio via yt-dlp) frequently carry no
+  /// Downloaded files frequently carry no
   /// embedded metadata or artwork. Callers may supply overrides collected
   /// from the source (title, artist/channel, thumbnail bytes); embedded
   /// values win when present, otherwise the overrides are used.

@@ -21,8 +21,6 @@ import 'package:music_player/database/repositories/download_repository.dart';
 import 'package:music_player/database/repositories/library_repository.dart';
 import 'package:music_player/database/repositories/playlist_settings_history_repository.dart';
 import 'package:music_player/features/downloader/domain/download_engine.dart';
-import 'package:music_player/features/downloader/domain/yt_dlp.dart';
-import 'package:music_player/features/downloader/domain/youtube_resolver.dart';
 import 'package:music_player/features/downloader/presentation/downloads_screen.dart';
 import 'package:music_player/features/media_import/domain/import_service.dart';
 
@@ -92,23 +90,12 @@ void main() {
 
   List<int>? serveBytes; // per-test body
   Map<String, List<int>>? routeBytes; // per-path bodies (playlist tests)
-  Map<String, Map<String, dynamic>>? routeJson; // per-path JSON (YouTube tests)
 
   setUpAll(() async {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     port = server.port;
     serveBytes = null;
     server.listen((req) async {
-      final jsonBody = routeJson?[req.uri.path];
-      if (jsonBody != null) {
-        // Drain any POST body (Innertube calls are POSTs).
-        await req.drain();
-        req.response.statusCode = 200;
-        req.response.headers.contentType = ContentType.json;
-        req.response.write(jsonEncode(jsonBody));
-        await req.response.close();
-        return;
-      }
       final body = routeBytes?[req.uri.path] ?? serveBytes;
       if (body == null) {
         req.response.statusCode = 404;
@@ -139,7 +126,6 @@ void main() {
 
   setUp(() async {
     routeBytes = null;
-    routeJson = null;
     temp = await Directory.systemTemp.createTemp('dl_engine_');
     files = FileService(temp.path);
     await files.ensureDirectories();
@@ -284,7 +270,7 @@ void main() {
     expect((await downloads.byId(flaky.id))!.status, DownloadTaskStatus.queued);
   });
 
-  test('isPermanentFailure classifies yt-dlp error strings', () {
+  test('isPermanentFailure classifies dead-source error strings', () {
     expect(
         DownloadEngine.isPermanentFailure(
             'ERROR: [youtube] x: Video unavailable. This video is not available'),
@@ -501,80 +487,6 @@ http://127.0.0.1:$port/c.wav
     }
   });
 
-  test('YouTube playlist URL creates an app playlist named after the source',
-      () async {
-    const pl = 'PL8_b2d0WTcErfeETzJGV88mOOkHvAdQoL';
-    final fake = _FakeYtDlp(
-        entries: const [
-          YtDlpEntry(id: 'aaaaaaaaaaa', title: 'First Song', channel: 'A'),
-          YtDlpEntry(id: 'bbbbbbbbbbb', title: 'Second Song', channel: 'B'),
-        ],
-        titleResult: 'Work');
-    final playlists = PlaylistRepository(db);
-    final engine = DownloadEngine(
-        downloads: downloads,
-        files: files,
-        importer: importer,
-        ytDlp: fake,
-        playlists: playlists);
-    try {
-      final summary =
-          await engine.queueYouTube('https://www.youtube.com/playlist?list=$pl');
-      expect(summary.queued, 2);
-      final created = await playlists.byName('Work');
-      expect(created, isNotNull);
-      final queued = await downloads.queued(limit: 10);
-      expect(queued.map((t) => t.playlistId), [created!.id, created.id]);
-    } finally {
-      await engine.stop();
-    }
-  });
-
-  test('single YouTube video download does not create a playlist', () async {
-    final fake = _FakeYtDlp(
-        entries: const [
-          YtDlpEntry(id: 'fBgKxsvl6M8', title: 'Song', channel: 'C'),
-        ]);
-    final playlists = PlaylistRepository(db);
-    final engine = DownloadEngine(
-        downloads: downloads,
-        files: files,
-        importer: importer,
-        ytDlp: fake,
-        playlists: playlists);
-    try {
-      final summary =
-          await engine.queueYouTube('https://www.youtube.com/watch?v=fBgKxsvl6M8');
-      expect(summary.queued, 1);
-      expect(await playlists.all(), isEmpty);
-      final queued = await downloads.queued(limit: 10);
-      expect(queued.single.playlistId, isNull);
-    } finally {
-      await engine.stop();
-    }
-  });
-
-  test('YouTube playlist with an unknown title falls back to a default name',
-      () async {
-    const pl = 'PL8_b2d0WTcErfeETzJGV88mOOkHvAdQoL';
-    final fake = _FakeYtDlp(entries: const [
-      YtDlpEntry(id: 'aaaaaaaaaaa', title: 'First Song', channel: 'A'),
-    ]); // titleResult: null
-    final playlists = PlaylistRepository(db);
-    final engine = DownloadEngine(
-        downloads: downloads,
-        files: files,
-        importer: importer,
-        ytDlp: fake,
-        playlists: playlists);
-    try {
-      await engine.queueYouTube('https://www.youtube.com/playlist?list=$pl');
-      expect(await playlists.byName('YouTube playlist'), isNotNull);
-    } finally {
-      await engine.stop();
-    }
-  });
-
   test('playlist with no playable tracks is rejected', () async {
     routeBytes = {
       '/empty.m3u8': utf8.encode('#EXTM3U\n# nothing here\n'),
@@ -583,43 +495,6 @@ http://127.0.0.1:$port/c.wav
       engine.queuePlaylist('http://127.0.0.1:$port/empty.m3u8'),
       throwsA(isA<DownloadTaskException>()),
     );
-  });
-
-  test('YouTube URL parsing', () async {
-    expect(
-        YouTubeResolver.videoIdFromUrl('https://www.youtube.com/watch?v=fBgKxsvl6M8'),
-        'fBgKxsvl6M8');
-    expect(
-        YouTubeResolver.videoIdFromUrl('https://youtu.be/fBgKxsvl6M8'),
-        'fBgKxsvl6M8');
-    expect(
-        YouTubeResolver.videoIdFromUrl('https://www.youtube.com/shorts/fBgKxsvl6M8'),
-        'fBgKxsvl6M8');
-    expect(
-        YouTubeResolver.videoIdFromUrl('https://www.youtube.com/embed/fBgKxsvl6M8'),
-        'fBgKxsvl6M8');
-    expect(
-        YouTubeResolver.videoIdFromUrl(
-            'https://www.youtube.com/watch?v=fBgKxsvl6M8&list=PL8_b2d0WTcErfeETzJGV88mOOkHvAdQoL'),
-        'fBgKxsvl6M8');
-    expect(
-        YouTubeResolver.videoIdFromUrl('https://example.com/watch?v=notatube'),
-        isNull);
-
-    expect(
-        YouTubeResolver.playlistIdFromUrl(
-            'https://www.youtube.com/playlist?list=PL8_b2d0WTcErfeETzJGV88mOOkHvAdQoL'),
-        'PL8_b2d0WTcErfeETzJGV88mOOkHvAdQoL');
-    expect(
-        YouTubeResolver.playlistIdFromUrl(
-            'https://www.youtube.com/watch?v=fBgKxsvl6M8&list=PL8_b2d0WTcErfeETzJGV88mOOkHvAdQoL'),
-        'PL8_b2d0WTcErfeETzJGV88mOOkHvAdQoL');
-    expect(
-        YouTubeResolver.playlistIdFromUrl('https://www.youtube.com/watch?v=fBgKxsvl6M8'),
-        isNull);
-
-    expect(YouTubeResolver.isYouTubeUrl('https://m.youtube.com/watch?v=fBgKxsvl6M8'), isTrue);
-    expect(YouTubeResolver.isYouTubeUrl('https://example.com/a.mp3'), isFalse);
   });
 
   test('a page served with an audio extension is rejected as non-audio',
@@ -633,243 +508,6 @@ http://127.0.0.1:$port/c.wav
     final done =
         await _waitUntil(downloads, task.id, {DownloadTaskStatus.failed});
     expect(done.error, contains('not a recognized audio format'));
-  });
-
-  test('YouTube playlist URL queues every track with parsed titles',
-      () async {
-    const pl = 'PL8_b2d0WTcErfeETzJGV88mOOkHvAdQoL';
-    final fake = _FakeYtDlp(entries: const [
-      YtDlpEntry(id: 'aaaaaaaaaaa', title: 'First Song', channel: 'Artist One'),
-      YtDlpEntry(id: 'bbbbbbbbbbb', title: 'Second Song', channel: 'Artist Two'),
-    ]);
-    final engine = DownloadEngine(
-        downloads: downloads, files: files, importer: importer, ytDlp: fake);
-    try {
-      final summary =
-          await engine.queueYouTube('https://www.youtube.com/playlist?list=$pl');
-      expect(summary.queued, 2);
-      expect(summary.ignored, 0);
-      final queued = await downloads.queued(limit: 10);
-      expect(queued.length, 2);
-      expect(queued.map((t) => t.title), ['First Song', 'Second Song']);
-      expect(queued.map((t) => t.artist), ['Artist One', 'Artist Two']);
-      expect(queued.first.url, 'https://www.youtube.com/watch?v=aaaaaaaaaaa');
-    } finally {
-      await engine.stop();
-    }
-  });
-
-  test('YouTube playlist that does not exist is rejected clearly', () async {
-    final fake = _FakeYtDlp(errorMessage: 'The playlist does not exist.');
-    final engine = DownloadEngine(
-        downloads: downloads, files: files, importer: importer, ytDlp: fake);
-    try {
-      await expectLater(
-          engine.queueYouTube(
-              'https://www.youtube.com/playlist?list=PL8_b2d0WTcErfeETzJGV88mOOkHvAdQoL'),
-          throwsA(isA<DownloadTaskException>()));
-    } finally {
-      await engine.stop();
-    }
-  });
-
-  test('YouTube video task downloads audio via yt-dlp and completes',
-      () async {
-    final fake = _FakeYtDlp(fileBytes: _wavBytes());
-    final engine = DownloadEngine(
-        downloads: downloads, files: files, importer: importer, ytDlp: fake);
-    try {
-      final task = await downloads.create(
-          url: 'https://www.youtube.com/watch?v=fBgKxsvl6M8',
-          title: 'All Eyes On Me (Song Only)',
-          artist: 'Bo Burnham - Topic');
-      await engine.start();
-      final done =
-          await _waitUntil(downloads, task.id, {DownloadTaskStatus.completed});
-      expect(done.finalPath, endsWith('.m4a'));
-      expect(done.trackId, isNotNull);
-      expect(fake.calls.any((c) => c.startsWith('download')), isTrue);
-      final count = await TrackRepository(db).trackCount();
-      expect(count, greaterThan(0));
-      // The fake reports no listing entries, so the track must be enriched
-      // from the task's own title/artist (queue-time data), not a second
-      // yt-dlp listing — and definitely not the bare file name.
-      final track = (await TrackRepository(db).recentlyAdded()).first;
-      expect(track.title, 'All Eyes On Me (Song Only)');
-      expect(track.artist, 'Bo Burnham - Topic');
-    } finally {
-      await engine.stop();
-    }
-  });
-
-  test('searchYouTube returns yt-dlp search results', () async {
-    final fake = _FakeYtDlp(entries: const [
-      YtDlpEntry(
-          id: '1Rx_p3NW7gQ',
-          title: 'All Eyes On Me -- Bo Burnham',
-          channel: 'boburnham',
-          thumbnail: 'https://i.ytimg.com/vi/1Rx_p3NW7gQ/hqdefault.jpg'),
-      YtDlpEntry(id: 'fBgKxsvl6M8', title: 'All Eyes On Me (Song Only)', channel: 'boburnham'),
-    ]);
-    final engine = DownloadEngine(
-        downloads: downloads, files: files, importer: importer, ytDlp: fake);
-    try {
-      final found = await engine.searchYouTube('bo burnham all eyes on me');
-      expect(found, hasLength(2));
-      expect(found.first.id, '1Rx_p3NW7gQ');
-      expect(found.first.title, 'All Eyes On Me -- Bo Burnham');
-      expect(
-          fake.calls
-              .any((c) => c.contains('ytsearch8:bo burnham all eyes on me')),
-          isTrue);
-    } finally {
-      await engine.stop();
-    }
-  });
-
-  test('searchYouTube respects maxResults and caps it at 20', () async {
-    final fake = _FakeYtDlp(entries: const [
-      YtDlpEntry(id: 'aaaaaaaaaaa', title: 'A'),
-    ]);
-    final engine = DownloadEngine(
-        downloads: downloads, files: files, importer: importer, ytDlp: fake);
-    try {
-      await engine.searchYouTube('test query', maxResults: 3);
-      expect(fake.calls.any((c) => c.contains('ytsearch3:test query')), isTrue);
-      await engine.searchYouTube('test query', maxResults: 500);
-      expect(fake.calls.any((c) => c.contains('ytsearch20:test query')), isTrue);
-    } finally {
-      await engine.stop();
-    }
-  });
-
-  test('suggestAlternatives returns other uploads and drops the dead video',
-      () async {
-    const deadId = 'DEADDEADDE1';
-    final dead = await downloads.create(
-        url: 'https://www.youtube.com/watch?v=$deadId',
-        title: 'Neon Waves (Official Video)',
-        artist: 'Wave Rider');
-    await downloads.updateStatus(
-        dead.id,
-        DownloadTaskStatus.failed,
-        error: 'ERROR: [youtube] $deadId: Video unavailable. This video is '
-            'not available');
-    final fake = _FakeYtDlp(entries: const [
-      // The dead video can still appear in search results; it must be
-      // dropped.
-      YtDlpEntry(id: 'DEADDEADDE1', title: 'Neon Waves (Official Video)'),
-      YtDlpEntry(id: 'ALTONE12345', title: 'Neon Waves', channel: 'Wave Rider'),
-      YtDlpEntry(id: 'ALTONE12345', title: 'Neon Waves (reupload)'),
-      YtDlpEntry(
-          id: 'ALTWO678901',
-          title: 'Neon Waves (Lyric Video)',
-          channel: 'Someone Else'),
-    ]);
-    final engine = DownloadEngine(
-        downloads: downloads, files: files, importer: importer, ytDlp: fake);
-    try {
-      final alts = await engine.suggestAlternatives(dead.id);
-      expect(alts, isNotNull);
-      expect(alts!.map((e) => e.id), ['ALTONE12345', 'ALTWO678901']);
-      // The search query is built from the normalized title + artist.
-      expect(fake.calls.any((c) => c.contains('neon waves Wave Rider')),
-          isTrue);
-    } finally {
-      await engine.stop();
-    }
-  });
-
-  test('suggestAlternatives returns null for non-YouTube sources', () async {
-    final task =
-        await downloads.create(url: 'http://x/a.mp3', title: 'A');
-    await downloads.updateStatus(task.id, DownloadTaskStatus.failed,
-        error: 'Playlist fetch failed: HTTP 404');
-    final fake = _FakeYtDlp(entries: const []);
-    final engine = DownloadEngine(
-        downloads: downloads, files: files, importer: importer, ytDlp: fake);
-    try {
-      expect(await engine.suggestAlternatives(task.id), isNull);
-      expect(fake.calls, isEmpty);
-    } finally {
-      await engine.stop();
-    }
-  });
-
-  test('rescueFailed replaces dead videos, retries transient ones',
-      () async {
-    const deadId = 'DEADDEADDE1';
-    const altId = 'ALTONE12345';
-    const orphanId = 'ZZZZZZZZZZ9';
-    final dead = await downloads.create(
-        url: 'https://www.youtube.com/watch?v=$deadId',
-        title: 'Neon Waves (Official Video)',
-        artist: 'Wave Rider');
-    await downloads.updateStatus(
-        dead.id,
-        DownloadTaskStatus.failed,
-        error: 'ERROR: [youtube] $deadId: Video unavailable. This video is '
-            'not available');
-    final orphan = await downloads.create(
-        url: 'https://www.youtube.com/watch?v=$orphanId',
-        title: 'Gone Track',
-        artist: 'Nobody');
-    await downloads.updateStatus(
-        orphan.id,
-        DownloadTaskStatus.failed,
-        error: 'ERROR: [youtube] $orphanId: Video unavailable. This video '
-            'is not available');
-    final flaky =
-        await downloads.create(url: 'http://x/flaky.wav', title: 'Flaky');
-    await downloads
-        .updateStatus(flaky.id, DownloadTaskStatus.failed, error: 'timeout');
-
-    List<YtDlpEntry> fakeList(String url) {
-      if (url.startsWith('ytsearch')) {
-        if (url.toLowerCase().contains('neon waves')) {
-          return const [
-            // The dead video still shows up in search; it must be dropped.
-            YtDlpEntry(
-                id: 'DEADDEADDE1',
-                title: 'Neon Waves (Official Video)'),
-            YtDlpEntry(id: 'ALTONE12345', title: 'Neon Waves',
-                channel: 'Wave Rider'),
-          ];
-        }
-        return const []; // "gone track" has no other versions.
-      }
-      if (url.contains('watch?v=$altId')) {
-        return const [
-          YtDlpEntry(id: 'ALTONE12345', title: 'Neon Waves',
-              channel: 'Wave Rider')
-        ];
-      }
-      return const [];
-    }
-
-    final fake = _FakeYtDlp(listFn: fakeList);
-    final engine = DownloadEngine(
-        downloads: downloads, files: files, importer: importer, ytDlp: fake);
-    try {
-      final result = await engine.rescueFailed();
-      expect(result.replaced, 1);
-      expect(result.retried, 1);
-      expect(result.unresolved, 1);
-      // The dead song's top available version was queued, and the dead
-      // record itself was removed from history.
-      expect(
-          (await downloads.queued())
-              .any((t) => t.url.contains('watch?v=$altId')),
-          isTrue);
-      expect(await downloads.byId(dead.id), isNull);
-      // The transient failure was re-queued in place.
-      expect((await downloads.byId(flaky.id))!.status, DownloadTaskStatus.queued);
-      // The orphan's record stays: no replacement was found for it.
-      expect(
-          (await downloads.byId(orphan.id))!.status, DownloadTaskStatus.failed);
-    } finally {
-      await engine.stop();
-    }
   });
 
   test('clearHistory removes only finished records, keeps queued tasks',
@@ -925,43 +563,6 @@ http://127.0.0.1:$port/c.wav
     expect(task.status, DownloadTaskStatus.queued);
   });
 
-  test('YouTube playlist skips tracks that are already downloaded', () async {
-    final fake = _FakeYtDlp(entries: const [
-      YtDlpEntry(id: 'aaaaaaaaaaa', title: 'Old Song'),
-      YtDlpEntry(id: 'bbbbbbbbbbb', title: 'New Song'),
-    ]);
-    final doneFile = File(p.join(temp.path, 'aaaaaaaaaaa.m4a'))..createSync();
-    final old = await downloads.create(
-        url: 'https://www.youtube.com/watch?v=aaaaaaaaaaa',
-        title: 'Old Song');
-    await downloads.updateStatus(old.id, DownloadTaskStatus.completed,
-        finalPath: doneFile.path);
-    final eng = DownloadEngine(
-        downloads: downloads, files: files, importer: importer, ytDlp: fake);
-    try {
-      final summary = await eng.queueYouTube(
-          'https://www.youtube.com/playlist?list=PL1234');
-      expect(summary.queued, 1);
-      expect(summary.alreadyDownloaded, 1);
-      expect(summary.ignored, 0);
-    } finally {
-      await eng.stop();
-    }
-  });
-
-  test('queue refuses a URL format variant of a completed download',
-      () async {
-    final doneFile = File(p.join(temp.path, 'variant.m4a'))..createSync();
-    final done = await downloads.create(
-        url: 'https://www.youtube.com/watch?v=ccccccccccc',
-        title: 'Variant Song');
-    await downloads.updateStatus(done.id, DownloadTaskStatus.completed,
-        finalPath: doneFile.path);
-    await expectLater(
-        engine.queue(url: 'https://youtu.be/ccccccccccc', title: 'Variant Song'),
-        throwsA(isA<AlreadyDownloadedError>()));
-  });
-
   test('queue refuses a different upload of a song already in the library',
       () async {
     await db.into(db.tracks).insert(TracksCompanion(
@@ -975,7 +576,7 @@ http://127.0.0.1:$port/c.wav
     ));
     await expectLater(
         engine.queue(
-          url: 'https://www.youtube.com/watch?v=ddddddddddd',
+          url: 'https://example.com/sunset.m4a',
           title: 'Sunset Drive (Official Video)',
           artist: 'Neon Waves',
         ),
@@ -993,55 +594,11 @@ http://127.0.0.1:$port/c.wav
       dateModified: Value(DateTime(2026, 1, 1)),
     ));
     final task = await engine.queue(
-      url: 'https://www.youtube.com/watch?v=eeeeeeeeeee',
+      url: 'https://example.com/same.m4a',
       title: 'Same Name',
       artist: 'Artist B',
     );
     expect(task.status, DownloadTaskStatus.queued);
-  });
-
-  test('YouTube single video already downloaded is refused clearly', () async {
-    final fake = _FakeYtDlp(entries: const [
-      YtDlpEntry(id: 'aaaaaaaaaaa', title: 'Old Song'),
-    ]);
-    final doneFile = File(p.join(temp.path, 'aaaaaaaaaaa.m4a'))..createSync();
-    final old = await downloads.create(
-        url: 'https://www.youtube.com/watch?v=aaaaaaaaaaa',
-        title: 'Old Song');
-    await downloads.updateStatus(old.id, DownloadTaskStatus.completed,
-        finalPath: doneFile.path);
-    final eng = DownloadEngine(
-        downloads: downloads, files: files, importer: importer, ytDlp: fake);
-    try {
-      await expectLater(
-          eng.queueYouTube('https://www.youtube.com/watch?v=aaaaaaaaaaa'),
-          throwsA(isA<AlreadyDownloadedError>()));
-    } finally {
-      await eng.stop();
-    }
-  });
-
-  test('searchYouTube rejects empty queries and surfaces backend errors',
-      () async {
-    final engine = DownloadEngine(
-        downloads: downloads, files: files, importer: importer, ytDlp: _FakeYtDlp());
-    try {
-      await expectLater(engine.searchYouTube('   '),
-          throwsA(isA<DownloadTaskException>()));
-    } finally {
-      await engine.stop();
-    }
-    final failing = DownloadEngine(
-        downloads: downloads,
-        files: files,
-        importer: importer,
-        ytDlp: _FakeYtDlp(errorMessage: 'YouTube search failed.'));
-    try {
-      await expectLater(failing.searchYouTube('query'),
-          throwsA(isA<DownloadTaskException>()));
-    } finally {
-      await failing.stop();
-    }
   });
 
   group('malformed paste handling', () {
@@ -1063,26 +620,7 @@ http://127.0.0.1:$port/c.wav
       }
     });
 
-    test('queueYouTube rejects a multi-line paste before touching the backend',
-        () async {
-      final fake = _FakeYtDlp();
-      final engine = DownloadEngine(
-          downloads: downloads,
-          files: files,
-          importer: importer,
-          ytDlp: fake);
-      try {
-        await expectLater(
-            engine.queueYouTube(
-                'https://youtu.be/Qm8YmI7ceOg\n{"title": "Wellerman"}'),
-            throwsA(isA<DownloadTaskException>()));
-        expect(fake.calls, isEmpty);
-      } finally {
-        await engine.stop();
-      }
-    });
-
-    test('firstUrlLine picks the real link out of messy pastes', () {
+      test('firstUrlLine picks the real link out of messy pastes', () {
       const link = 'https://www.youtube.com/watch?v=Qm8YmI7ceOg';
       // Plain URL passes through untouched.
       expect(DownloadsScreen.firstUrlLine(link), link);
@@ -1102,95 +640,6 @@ http://127.0.0.1:$port/c.wav
       // Whitespace around a plain URL is tolerated.
       expect(DownloadsScreen.firstUrlLine('  $link  '), link);
     });
-  });
-
-  test('stale client version is rotated away after HTTP 400', () async {
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    final calls = <String>[];
-    server.listen((req) async {
-      final chunks = <int>[];
-      await for (final c in req) {
-        chunks.addAll(c);
-      }
-      final body = jsonDecode(utf8.decode(chunks)) as Map<String, dynamic>;
-      final version =
-          ((body['context'] as Map<String, dynamic>)['client'] as Map<String, dynamic>)['clientVersion'] as String;
-      calls.add(version);
-      req.response.headers.contentType = ContentType.json;
-      if (version == '20.34.39') {
-        req.response.statusCode = 400;
-        req.response.write(jsonEncode({
-          'error': {'code': 400, 'message': 'Precondition check failed.'}
-        }));
-      } else {
-        req.response.statusCode = 200;
-        req.response.write(jsonEncode({
-          'playabilityStatus': {'status': 'OK'},
-          'videoDetails': {'title': 'T', 'author': 'A'},
-          'streamingData': {
-            'adaptiveFormats': [
-              {
-                'mimeType': 'audio/mp4; codecs="mp4a.40.2"',
-                'url': 'http://example.invalid/a.m4a',
-                'averageBitrate': 128000,
-              }
-            ]
-          }
-        }));
-      }
-      await req.response.close();
-    });
-    try {
-      final resolver = YouTubeResolver(
-        baseUrl: 'http://127.0.0.1:${server.port}/youtubei/v1/',
-        retryBackoffs: const [Duration(milliseconds: 10)],
-      );
-      final result =
-          await resolver.resolveVideo('https://www.youtube.com/watch?v=fBgKxsvl6M8');
-      expect(result.ref.title, 'T');
-      expect(result.stream.extension, 'm4a');
-      expect(calls.first, '20.34.39'); // preferred version tried first
-      expect(calls.length, greaterThanOrEqualTo(2));
-      expect(calls.last, isNot('20.34.39')); // rotated to a working version
-      // Session cache: a follow-up call goes straight to the working version.
-      await resolver.resolveVideo('https://www.youtube.com/watch?v=fBgKxsvl6M8');
-      expect(calls.last, calls[1]);
-    } finally {
-      await server.close(force: true);
-    }
-  });
-
-  test('when every client version fails the server message is surfaced',
-      () async {
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    server.listen((req) async {
-      await req.drain();
-      req.response.statusCode = 400;
-      req.response.headers.contentType = ContentType.json;
-      req.response.write(jsonEncode({
-        'error': {'code': 400, 'message': 'Precondition check failed.'}
-      }));
-      await req.response.close();
-    });
-    try {
-      final resolver = YouTubeResolver(
-        baseUrl: 'http://127.0.0.1:${server.port}/youtubei/v1/',
-        retryBackoffs: const [Duration(milliseconds: 1), Duration(milliseconds: 1)],
-      );
-      await expectLater(
-          resolver.resolveVideo('https://www.youtube.com/watch?v=fBgKxsvl6M8'),
-          throwsA(isA<YouTubeException>()));
-      // Prove the message carries the server's reason:
-      try {
-        await resolver.resolveVideo('https://www.youtube.com/watch?v=fBgKxsvl6M8');
-        fail('expected YouTubeException');
-      } on YouTubeException catch (e) {
-        expect(e.message, contains('Precondition check failed.'));
-        expect(e.message, contains('HTTP 400'));
-      }
-    } finally {
-      await server.close(force: true);
-    }
   });
 
   test('progress is persisted while downloading', () async {
@@ -1220,64 +669,4 @@ http://127.0.0.1:$port/c.wav
         await _waitUntil(downloads, task.id, {DownloadTaskStatus.completed});
     expect(done.progress, 1.0);
   });
-}
-
-/// Fake yt-dlp backend for engine tests: no network, deterministic output.
-class _FakeYtDlp implements YtDlpBackend {
-  _FakeYtDlp(
-      {this.entries,
-      this.errorMessage,
-      this.fileBytes,
-      this.titleResult,
-      this.listFn});
-
-  final List<YtDlpEntry>? entries;
-  final String? errorMessage;
-  final List<int>? fileBytes;
-  final String? titleResult;
-
-  /// Per-URL override for [list] (search vs. specific watch URL).
-  final List<YtDlpEntry> Function(String url)? listFn;
-  final calls = <String>[];
-
-  @override
-  Future<void> ensureReady() async {}
-
-  @override
-  Future<List<YtDlpEntry>> list(String url) async {
-    calls.add('list $url');
-    if (errorMessage != null) throw YtDlpException(errorMessage!);
-    if (listFn != null) return listFn!(url);
-    return entries ?? const [];
-  }
-
-  @override
-  Future<String?> playlistTitle(String url) async {
-    calls.add('title $url');
-    return titleResult;
-  }
-
-  @override
-  Future<String> downloadAudio({
-    required String url,
-    required String workDir,
-    required String processKey,
-    required String expectedId,
-    bool Function()? shouldCancel,
-    void Function(YtDlpProgress)? onProgress,
-  }) async {
-    calls.add('download $url');
-    onProgress?.call(const YtDlpProgress(fraction: 0.5, line: '[download] 50.0%'));
-    // Real backends create the work dir themselves; mirror that contract.
-    Directory(workDir).createSync(recursive: true);
-    final out = File(p.join(workDir, '$expectedId.m4a'));
-    await out.writeAsBytes(fileBytes ?? _wavBytes());
-    return out.path;
-  }
-
-  @override
-  Future<void> cancel(String processKey) async {}
-
-  @override
-  void close() {}
 }

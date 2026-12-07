@@ -13,16 +13,13 @@ import android.os.IBinder
 import android.os.PowerManager
 
 /**
- * Foreground service that protects the app (and its yt-dlp worker
- * child processes) from the low-memory killer while downloads run in
- * the background.
+ * Foreground service that protects the app from the low-memory killer
+ * while downloads run in the background.
  *
  * Why this is needed: a backgrounded (cached) app gets a high oom_adj,
- * and native child processes inherit their parent's oom_adj at fork
- * time. With five Python workers each holding ~150 MB, LMK happily
- * reaps them mid-download whenever the app is backgrounded. Running as
- * a foreground service keeps the whole process group at a low oom_adj,
- * so the workers survive.
+ * and the LMK happily reaps it mid-download. Running as a foreground
+ * service keeps the process group at a low oom_adj, so the download
+ * work survives.
  *
  * Type `dataSync` (Android 14+) is the honest description of what this
  * service does. It is started while the app is in the foreground (the

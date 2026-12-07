@@ -10,8 +10,8 @@
          mediaPlayback). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
-    <!-- Download guard: keeps the app and its yt-dlp worker processes
-         alive while downloads run in the background. -->
+    <!-- Download guard: keeps the app alive while downloads run in the
+         background. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- Android 13+: the media notification (lock screen controls) is
          silently dropped without this. Requested at runtime on first play.

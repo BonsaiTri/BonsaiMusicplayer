@@ -330,7 +330,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ListTile(
             title: const Text('Diagnostics'),
             subtitle: const Text(
-                'Export a report, test the YouTube connection, inspect logs'),
+                'Export a report and inspect logs'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.of(context)
                 .push(MaterialPageRoute(builder: (_) => const DiagnosticsScreen())),

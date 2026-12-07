@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 
@@ -12,20 +11,10 @@ import 'package:music_player/database/database.dart';
 import 'package:music_player/database/repositories/download_repository.dart';
 import 'package:music_player/database/repositories/playlist_settings_history_repository.dart';
 import 'package:music_player/features/media_import/domain/import_service.dart';
-import 'package:music_player/features/downloader/domain/yt_dlp.dart';
-import 'package:music_player/features/downloader/domain/youtube_resolver.dart';
 
 /// Internal signals for cooperative stop.
 class _Cancelled implements Exception {
   const _Cancelled();
-}
-
-/// Best-effort display metadata for a downloaded YouTube file.
-class YtMeta {
-  const YtMeta({this.title, this.artist, this.artwork});
-  final String? title;
-  final String? artist;
-  final List<int>? artwork;
 }
 
 class _Paused implements Exception {
@@ -95,24 +84,6 @@ class RetryFailedResult {
   final int skipped;
 }
 
-/// Result of [DownloadEngine.rescueFailed]: transient failures were
-/// re-queued as-is, dead videos were replaced by a queued copy of the top
-/// available version, and the rest had no available version found.
-class RescueSummary {
-  const RescueSummary(
-      {required this.retried, required this.replaced, required this.unresolved});
-
-  /// Failed tasks whose error is transient, re-queued for a plain retry.
-  final int retried;
-
-  /// Dead videos whose top available version was queued for download.
-  final int replaced;
-
-  /// Failed tasks that could not be fixed (no version found, not a
-  /// YouTube source, or already in the library).
-  final int unresolved;
-}
-
 /// One parsed entry of an M3U/M3U8 playlist.
 class _M3uEntry {
   const _M3uEntry(this.url, this.title, this.artist);
@@ -145,7 +116,6 @@ class DownloadEngine {
     required this.files,
     required this.importer,
     this.concurrency = AppConstants.maxConcurrentDownloads,
-    this.ytDlp,
     this.playlists,
     this.guard,
   });
@@ -155,11 +125,7 @@ class DownloadEngine {
   final ImportService importer;
   final int concurrency;
 
-  /// yt-dlp backend for YouTube sources (created by bootstrap; injected in
-  /// tests). YouTube downloads throw a clear error when this is absent.
-  final YtDlpBackend? ytDlp;
-
-  /// When present, playlist downloads (M3U/M3U8 or YouTube playlists) are
+  /// When present, playlist downloads (M3U/M3U8) are
   /// grouped into an app playlist named after the source, and finished
   /// tracks are added to it automatically.
   final PlaylistRepository? playlists;
@@ -250,7 +216,6 @@ class DownloadEngine {
         // Best-effort; the service stops itself with the process.
       }
     }
-    ytDlp?.close();
   }
 
   /// Starts the background guard once real work is running.
@@ -312,15 +277,12 @@ class DownloadEngine {
   ///   deleted is *not* a duplicate — re-downloading is correct), or a track
   ///   with the same title and artist is already in the library (a
   ///   different upload of a song the user already owns).
-  ///
-  /// YouTube URLs are compared in canonical form so format variants
-  /// (`youtu.be`, extra query parameters) still match.
   Future<void> _ensureNotDuplicate(
     String url, {
     String? title,
     String? artist,
   }) async {
-    final canonical = YouTubeResolver.canonicalUrl(url);
+    final target = url.trim();
     final tasks = await downloads.byStatuses(const [
       DownloadTaskStatus.queued,
       DownloadTaskStatus.preparing,
@@ -331,7 +293,7 @@ class DownloadEngine {
       DownloadTaskStatus.completed,
     ]);
     for (final task in tasks) {
-      if (YouTubeResolver.canonicalUrl(task.url) != canonical) continue;
+      if (task.url.trim() != target) continue;
       if (task.status == DownloadTaskStatus.completed) {
         if (await _stillInLibrary(task)) {
           throw AlreadyDownloadedError(title ?? task.title);
@@ -443,76 +405,6 @@ class DownloadEngine {
         queued: queued, ignored: ignored, alreadyDownloaded: already);
   }
 
-  /// Enqueues a YouTube video or playlist.
-  ///
-  /// * Single video: one task whose source is the watch URL; the audio is
-  ///   downloaded via yt-dlp at execution time (stream URLs and PO tokens
-  ///   expire, so nothing is pre-resolved).
-  /// * Playlist: every track becomes a task with its watch URL; titles come
-  ///   from a flat yt-dlp listing (no per-track network cost). The tracks
-  ///   are grouped into an app playlist named after the source playlist and
-  ///   joined to it as they finish.
-  Future<PlaylistQueueSummary> queueYouTube(
-    String url, {
-    String? playlistName,
-  }) async {
-    _validateUrl(url);
-    if (!YouTubeResolver.isYouTubeUrl(url)) {
-      throw const DownloadTaskException('Not a YouTube URL');
-    }
-    final backend = ytDlp;
-    if (backend == null) {
-      throw const DownloadTaskException(
-          'YouTube downloading is not available on this platform');
-    }
-    final playlistId = await _playlistIdForYouTube(url, playlistName);
-    try {
-      final entries = await backend.list(url);
-      if (entries.isEmpty) {
-        throw const DownloadTaskException('No tracks found at this YouTube URL');
-      }
-      var queued = 0;
-      var ignored = 0;
-      var already = 0;
-      for (final entry in entries.take(_maxPlaylistEntries)) {
-        try {
-          await _ensureNotDuplicate(entry.watchUrl,
-              title: entry.title,
-              artist: entry.channel);
-        } on AlreadyDownloadedError {
-          already++;
-          continue;
-        } on AlreadyInQueueError {
-          ignored++;
-          continue;
-        }
-        try {
-          await downloads.create(
-            url: entry.watchUrl,
-            title: entry.title,
-            artist: entry.channel ?? 'Unknown Artist',
-            playlistId: playlistId,
-          );
-          queued++;
-        } catch (_) {
-          ignored++;
-        }
-      }
-      if (queued == 0) {
-        throw already > 0
-            ? (entries.length == 1
-                ? AlreadyDownloadedError(entries.first.title)
-                : const AlreadyDownloadedError())
-            : const DownloadTaskException('Could not queue any tracks from playlist');
-      }
-      AppLogger.info('Queued $queued tracks from YouTube $url', tag: 'download');
-      return PlaylistQueueSummary(
-          queued: queued, ignored: ignored, alreadyDownloaded: already);
-    } on YtDlpException catch (e) {
-      throw DownloadTaskException(e.message);
-    }
-  }
-
   /// Resolves (or creates) the app playlist a named playlist download
   /// should land in, returning its id. A playlist with the same name is
   /// reused so re-downloading the same source accumulates in one playlist.
@@ -529,30 +421,6 @@ class DownloadEngine {
     return playlist.id;
   }
 
-  /// Playlist id for a YouTube [url]: null for single videos, otherwise the
-  /// playlist named after the source. The name comes from [playlistName]
-  /// when given, else from a cheap yt-dlp metadata fetch.
-  Future<String?> _playlistIdForYouTube(String url, String? requestedName) async {
-    if (!_isYouTubePlaylistUrl(url) || playlists == null || ytDlp == null) {
-      return null;
-    }
-    String name = requestedName?.trim() ?? '';
-    if (name.isEmpty) {
-      name = (await ytDlp!.playlistTitle(url))?.trim() ?? '';
-    }
-    if (name.isEmpty) name = 'YouTube playlist';
-    return _resolveOrCreatePlaylist(name);
-  }
-
-  /// True for YouTube playlist/mix URLs (list/mix query param or path).
-  static bool _isYouTubePlaylistUrl(String url) {
-    final uri = Uri.tryParse(url);
-    if (uri == null) return false;
-    if (uri.queryParameters.containsKey('list')) return true;
-    final path = uri.path;
-    return path.contains('/playlist') || path.contains('/mix');
-  }
-
   /// Display name of an M3U playlist: the `#PLAYLIST:` directive when
   /// present, otherwise the file name (percent-decoded).
   String _m3uPlaylistName(String body, Uri uri) {
@@ -566,81 +434,6 @@ class DownloadEngine {
     }
     final name = _titleFromUrl(uri);
     return name.isEmpty ? 'Imported playlist' : name;
-  }
-
-  /// Searches YouTube and returns up to [maxResults] matches (title,
-  /// channel, thumbnail). Uses yt-dlp's built-in `ytsearchN:query` search
-  /// extractor, so no separate search API is needed. Tap a result in the
-  /// UI to queue it via [queueYouTube].
-  Future<List<YtDlpEntry>> searchYouTube(
-    String query, {
-    int maxResults = 8,
-  }) async {
-    final backend = ytDlp;
-    if (backend == null) {
-      throw const DownloadTaskException(
-          'YouTube downloading is not available on this platform');
-    }
-    final q = query.trim();
-    if (q.isEmpty) throw const DownloadTaskException('Enter a search query');
-    if (q.length > 200) throw const DownloadTaskException('Search query too long');
-    final cap = maxResults.clamp(1, 20);
-    final url = 'ytsearch$cap:$q';
-    try {
-      final entries = await backend.list(url);
-      return entries.take(cap).toList();
-    } on YtDlpException catch (e) {
-      throw DownloadTaskException(e.message);
-    }
-  }
-
-  /// Suggests other, available uploads of the same song for a task whose
-  /// source video is gone (removed, private, or Premium-only). Searches
-  /// YouTube for the task's title/artist, drops the dead video and
-  /// duplicate ids, and returns up to [maxResults] candidates. Returns
-  /// null when the task's source is not a YouTube video or the YouTube
-  /// backend is unavailable (e.g. direct-URL tasks).
-  Future<List<YtDlpEntry>?> suggestAlternatives(
-    String taskId, {
-    int maxResults = 5,
-  }) async {
-    final task = await downloads.byId(taskId);
-    if (task == null) return null;
-    if (!YouTubeResolver.isYouTubeUrl(task.url)) return null;
-    if (ytDlp == null) return null;
-    final query = [songKey(task.title), task.artist.trim()]
-        .where((s) => s.isNotEmpty)
-        .take(2)
-        .join(' ');
-    if (query.trim().isEmpty) return null;
-    final deadId = _videoIdOf(task.url);
-    final results =
-        await searchYouTube(query, maxResults: maxResults + 2);
-    final seen = <String>{};
-    final out = <YtDlpEntry>[];
-    for (final e in results) {
-      if (e.id == deadId) continue;
-      if (!seen.add(e.id)) continue;
-      out.add(e);
-      if (out.length >= maxResults) break;
-    }
-    return out;
-  }
-
-  /// The YouTube video id of a watch/shorts/youtu.be URL, or null.
-  static String? _videoIdOf(String url) {
-    final uri = Uri.tryParse(url);
-    if (uri == null) return null;
-    final host = uri.host.toLowerCase();
-    if (host == 'youtu.be' && uri.pathSegments.isNotEmpty) {
-      final id = uri.pathSegments.first;
-      return id.isNotEmpty ? id : null;
-    }
-    if (host.endsWith('youtube.com')) {
-      final v = uri.queryParameters['v'];
-      if (v != null && v.isNotEmpty) return v;
-    }
-    return null;
   }
 
   /// Fetches a playlist body (bounded to 2 MB).
@@ -775,8 +568,7 @@ class DownloadEngine {
     return RetryFailedResult(retried, skipped);
   }
 
-  /// yt-dlp failure markers that will never succeed on retry: the source
-  /// video is gone, private, or paywalled.
+  /// Failure markers that will never succeed on retry (dead source).
   static const List<String> permanentFailureMarkers = [
     'video unavailable',
     'isn\'t available',
@@ -790,80 +582,11 @@ class DownloadEngine {
   ];
 
   /// True when a task's stored [error] describes a failure that retrying
-  /// will not fix (the source video itself is dead or paywalled).
+  /// will not fix (the source itself is dead).
   static bool isPermanentFailure(String? error) {
     if (error == null) return false;
     final e = error.toLowerCase();
     return permanentFailureMarkers.any((m) => e.contains(m));
-  }
-
-  /// Fixes every failed task in one action:
-  ///
-  /// * Transient failures (network errors, timeouts) are re-queued for a
-  ///   plain retry.
-  /// * Dead videos (removed, private, Premium-only) are searched on
-  ///   YouTube and the top available version of the same song is queued
-  ///   for download.
-  ///
-  /// Searches run sequentially (one per dead task), so a large batch may
-  /// take a couple of minutes. Returns what happened overall.
-  Future<RescueSummary> rescueFailed() async {
-    final failed = await downloads.failed();
-    var retried = 0;
-    var replaced = 0;
-    var unresolved = 0;
-    for (final task in failed) {
-      if (!isPermanentFailure(task.error)) {
-        try {
-          await downloads.retry(task.id);
-          retried++;
-        } catch (_) {
-          unresolved++;
-        }
-        continue;
-      }
-      List<YtDlpEntry>? alts;
-      try {
-        alts = await suggestAlternatives(task.id);
-      } catch (e) {
-        AppLogger.warning('rescue search failed for ${task.id}: $e',
-            tag: 'download');
-      }
-      if (alts == null || alts.isEmpty) {
-        unresolved++;
-        continue;
-      }
-      final top = alts.first;
-      try {
-        final summary = await queueYouTube(top.watchUrl);
-        if (summary.queued >= 1) {
-          replaced++;
-          AppLogger.info(
-              'rescue: queued "${top.title}" for "${task.title}"',
-              tag: 'download');
-          // The dead record is superseded by the replacement — drop it so
-          // the history stays clean. Failing to drop it is harmless.
-          try {
-            await downloads.delete(task.id);
-          } catch (_) {}
-        } else {
-          unresolved++;
-        }
-      } on AlreadyDownloadedError {
-        // The song is already in the library — nothing to do.
-        unresolved++;
-      } on AlreadyInQueueError {
-        unresolved++;
-      } catch (e) {
-        AppLogger.warning('rescue failed for ${task.id}: $e', tag: 'download');
-        unresolved++;
-      }
-    }
-    AppLogger.info(
-        'rescue done: $replaced replaced, $retried retried, $unresolved unresolved',
-        tag: 'download');
-    return RescueSummary(
-        retried: retried, replaced: replaced, unresolved: unresolved);
   }
 
   void _tick() {
@@ -888,7 +611,6 @@ class DownloadEngine {
 
   Future<void> _runTask(String id) async {
     String? tempPath;
-    YtMeta? ytMeta;
     try {
       // Re-check state: the task may have been cancelled/retried between
       // polling and execution, or another run may own it.
@@ -898,78 +620,28 @@ class DownloadEngine {
         throw DownloadTaskException('URL must be http or https');
       }
 
-      final isYouTube = YouTubeResolver.isYouTubeUrl(task.url);
-      String? forcedExtension;
+      // PREPARING: allocate the temp file, probe expected size.
+      String effectiveUrl = task.url;
       late File target;
-
-      if (isYouTube) {
-        // YouTube: yt-dlp handles stream resolution, PO tokens and rate
-        // limiting internally. The watch URL stays the persisted source,
-        // so retries always start fresh.
-        final backend = ytDlp;
-        if (backend == null) {
-          throw const DownloadTaskException(
-              'YouTube downloading is not available on this platform');
-        }
-        if (_cancelled.contains(id)) throw const _Cancelled();
-        tempPath = p.join(files.tempDir, 'ytdl_$id');
-        await downloads.updateStatus(id, DownloadTaskStatus.preparing, tempPath: tempPath);
-        if (_cancelled.contains(id)) throw const _Cancelled();
-        await downloads.updateStatus(id, DownloadTaskStatus.downloading);
-        String downloadedPath;
-        try {
-          downloadedPath = await backend.downloadAudio(
-            url: task.url,
-            workDir: tempPath,
-            processKey: id,
-            expectedId: YouTubeResolver.videoIdFromUrl(task.url) ?? 'unknown',
-            shouldCancel: () => _cancelled.contains(id),
-            onProgress: (progress) => _flushYtProgress(id, progress),
-          );
-        } on YtDlpException catch (e) {
-          if (_cancelled.contains(id)) throw const _Cancelled();
-          throw DownloadTaskException(e.message);
-        }
-        // Use the real stream format (m4a preferred, webm possible).
-        final ext =
-            p.extension(downloadedPath).toLowerCase().replaceAll('.', '');
-        if (ext.isNotEmpty && AppConstants.audioExtensions.contains(ext)) {
-          forcedExtension = ext;
-        }
-        // PROCESSING: atomic move into the downloads dir.
-        await downloads.updateStatus(id, DownloadTaskStatus.processing, progress: 1.0);
-        target = _finalPath(task, extensionOverride: forcedExtension);
-        await files.atomicMove(downloadedPath, target.path);
-        tempPath = null; // owned by the library from here on
-        // Enrich: yt-dlp audio files carry no embedded metadata or cover.
-        // Title/artist are already known from queue time (the flat
-        // listing populated the task); the cover is fetched straight from
-        // i.ytimg.com. No second yt-dlp run per track — that was slow and
-        // got rate-limited on long playlists.
-        ytMeta = await _ytEnrichment(backend, task);
-      } else {
-        // PREPARING: allocate the temp file, probe expected size.
-        String effectiveUrl = task.url;
-        tempPath = p.join(files.tempDir, 'dl_${id}.part');
-        await downloads.updateStatus(id, DownloadTaskStatus.preparing, tempPath: tempPath);
-        if (_cancelled.contains(id)) throw const _Cancelled();
-        final expected = await _probeLength(effectiveUrl);
-        if (expected != null) {
-          await downloads.updateStatus(id, DownloadTaskStatus.preparing, bytesExpected: expected);
-        }
-
-        // DOWNLOADING: stream to the temp file with throttled progress.
-        if (_cancelled.contains(id)) throw const _Cancelled();
-        await downloads.updateStatus(id, DownloadTaskStatus.downloading);
-        final done = await _downloadToFile(id, effectiveUrl, tempPath, expected);
-
-        // PROCESSING: atomic move into the downloads dir, register in library.
-        await downloads.updateStatus(id, DownloadTaskStatus.processing,
-            progress: 1.0, bytesDone: done, speedBps: 0);
-        target = _finalPath(task);
-        await files.atomicMove(tempPath, target.path);
-        tempPath = null; // owned by the library from here on
+      tempPath = p.join(files.tempDir, 'dl_${id}.part');
+      await downloads.updateStatus(id, DownloadTaskStatus.preparing, tempPath: tempPath);
+      if (_cancelled.contains(id)) throw const _Cancelled();
+      final expected = await _probeLength(effectiveUrl);
+      if (expected != null) {
+        await downloads.updateStatus(id, DownloadTaskStatus.preparing, bytesExpected: expected);
       }
+
+      // DOWNLOADING: stream to the temp file with throttled progress.
+      if (_cancelled.contains(id)) throw const _Cancelled();
+      await downloads.updateStatus(id, DownloadTaskStatus.downloading);
+      final done = await _downloadToFile(id, effectiveUrl, tempPath, expected);
+
+      // PROCESSING: atomic move into the downloads dir, register in library.
+      await downloads.updateStatus(id, DownloadTaskStatus.processing,
+          progress: 1.0, bytesDone: done, speedBps: 0);
+      target = _finalPath(task);
+      await files.atomicMove(tempPath, target.path);
+      tempPath = null; // owned by the library from here on
 
       // Reject pages/garque that merely *look* like files (wrong content).
       if (!await _looksLikeAudioFile(target.path)) {
@@ -980,10 +652,6 @@ class DownloadEngine {
       final track = await importer.registerDownloadedFile(
         target.path,
         sourceType: 'download',
-        titleOverride: ytMeta?.title,
-        artistOverride: ytMeta?.artist,
-        artworkBytes: ytMeta?.artwork,
-        artworkMime: 'image/jpeg',
       );
       if (track == null) {
         throw DownloadTaskException('Downloaded file is not a recognized audio format');
@@ -1029,86 +697,11 @@ class DownloadEngine {
       _running.remove(id);
       _cancelled.remove(id);
       _paused.remove(id);
-      _ytProgressClock.remove(id);
       await _maybeStopGuard();
     }
   }
 
-  /// Title/artist/cover for a completed YouTube task.
-  ///
-  /// Title and artist come from the task itself (populated by the flat
-  /// listing at queue time). The cover is fetched directly from
-  /// i.ytimg.com using the video id — no extra yt-dlp process. Only when
-  /// something is missing do we fall back to a full flat listing.
-  Future<YtMeta> _ytEnrichment(
-      YtDlpBackend backend, DownloadTask task) async {
-    String? title =
-        task.title.trim().isEmpty ? null : task.title.trim();
-    String? artist = (task.artist.trim().isEmpty ||
-            task.artist.trim() == 'Unknown Artist')
-        ? null
-        : task.artist.trim();
-    List<int>? artwork;
-    final videoId = YouTubeResolver.videoIdFromUrl(task.url);
-    if (videoId != null) {
-      artwork = await _fetchImage(
-          'https://i.ytimg.com/vi/$videoId/hqdefault.jpg');
-    }
-    if (title == null || artist == null || artwork == null) {
-      final meta = await _fetchYtMeta(backend, task.url);
-      title = title ?? meta.title;
-      artist = artist ?? meta.artist;
-      artwork = artwork ?? meta.artwork;
-    }
-    return YtMeta(title: title, artist: artist, artwork: artwork);
-  }
-
-  /// Title/artist/cover for a YouTube source, fetched best-effort so a
-  /// metadata hiccup never fails an otherwise-complete download.
-  Future<YtMeta> _fetchYtMeta(YtDlpBackend backend, String url) async {
-    try {
-      final entries = await backend.list(url);
-      if (entries.isEmpty) return const YtMeta();
-      final first = entries.first;
-      final thumbUrl = (first.thumbnail != null && first.thumbnail!.isNotEmpty)
-          ? first.thumbnail!
-          : 'https://i.ytimg.com/vi/${first.id}/hqdefault.jpg';
-      final artwork = await _fetchImage(thumbUrl);
-      return YtMeta(
-          title: first.title,
-          artist: first.channel,
-          artwork: artwork);
-    } catch (e) {
-      AppLogger.warning('YouTube metadata fetch failed: $e', tag: 'download');
-      return const YtMeta();
-    }
-  }
-
-  /// GETs [url] into memory (8 MB cap). Returns null on any failure; the
-  /// caller validates the image bytes when storing.
-  Future<List<int>?> _fetchImage(String url) async {
-    final client = HttpClient();
-    try {
-      final req = await client.getUrl(Uri.parse(url));
-      final res = await req.close();
-      if (res.statusCode != 200) return null;
-      final builder = BytesBuilder(copy: false);
-      await for (final chunk in res) {
-        builder.add(chunk);
-        if (builder.length > 8 * 1024 * 1024) return null;
-      }
-      final bytes = builder.toBytes();
-      return bytes.isEmpty ? null : bytes;
-    } catch (_) {
-      return null;
-    } finally {
-      client.close(force: true);
-    }
-  }
-
   Future<void> _fail(String id, Object e, String? tempPath) async {
-    // tempPath is either a .part file (direct downloads) or a work
-    // directory (yt-dlp downloads).
     if (tempPath != null) {
       try {
         final f = File(tempPath);
@@ -1123,30 +716,9 @@ class DownloadEngine {
     } else if (e is _Paused) {
       await downloads.updateStatus(id, DownloadTaskStatus.paused);
     } else {
-      final message = e is DownloadTaskException
-          ? e.message
-          : e is YtDlpException
-              ? e.message
-              : '$e';
+      final message = e is DownloadTaskException ? e.message : '$e';
       AppLogger.error('Download $id failed: $message', tag: 'download');
       await downloads.updateStatus(id, DownloadTaskStatus.failed, error: message);
-    }
-  }
-
-  /// Throttled progress persistence for yt-dlp runs (fraction only; the
-  /// backend reports percent + ETA, not byte counts).
-  final _ytProgressClock = <String, DateTime>{};
-
-  Future<void> _flushYtProgress(String id, YtDlpProgress progress) async {
-    final now = DateTime.now();
-    final last = _ytProgressClock[id];
-    if (last != null && now.difference(last) < _progressFlush) return;
-    _ytProgressClock[id] = now;
-    try {
-      await downloads.updateStatus(
-          id, DownloadTaskStatus.downloading, progress: progress.fraction);
-    } catch (_) {
-      // Progress persistence is best-effort.
     }
   }
 
@@ -1263,13 +835,9 @@ class DownloadEngine {
   }
 
   /// Destination file for a finished download (collision-safe).
-  File _finalPath(DownloadTask task, {String? extensionOverride}) {
+  File _finalPath(DownloadTask task) {
     final base = _safeName(task.title);
-    final ext = extensionOverride != null &&
-            AppConstants.audioExtensions.contains(extensionOverride) &&
-            extensionOverride.isNotEmpty
-        ? '.$extensionOverride'
-        : _extensionFor(task.url);
+    final ext = _extensionFor(task.url);
     var candidate = p.join(files.downloadsDir, '$base$ext');
     var n = 1;
     while (File(candidate).existsSync()) {
@@ -1286,8 +854,6 @@ class DownloadEngine {
   }
 
   String _extensionFor(String url) {
-    // YouTube watch URLs have no extension; callers pass an override.
-    if (YouTubeResolver.isYouTubeUrl(url)) return '.m4a';
     final ext = p.extension(Uri.parse(url).path).toLowerCase();
     if (ext.isEmpty || !AppConstants.audioExtensions.contains(ext.substring(1))) {
       return '.mp3';
