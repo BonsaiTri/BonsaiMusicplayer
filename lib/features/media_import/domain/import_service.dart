@@ -67,18 +67,27 @@ class ImportService {
     return importFiles(audioFiles, onProgress: onProgress);
   }
 
-  /// Requests the Android storage permission once per import run.
-  /// Denial is logged, not fatal; no-op on non-Android platforms.
+  /// Requests read access to shared-storage audio once per import run.
+  /// Android 13+ uses READ_MEDIA_AUDIO (Permission.audio); older versions
+  /// use storage. Denial is logged, not fatal; no-op on other platforms.
   Future<void> _ensureReadPermission() async {
     if (!Platform.isAndroid) return;
     try {
-      final status = await Permission.storage.request();
+      final status = await Permission.audio.request();
       if (!status.isGranted && !status.isPermanentlyDenied) {
-        AppLogger.warning('Storage permission not granted; import may fail',
+        AppLogger.warning('Audio permission not granted; import may fail',
             tag: 'import');
       }
-    } catch (e) {
-      AppLogger.warning('Permission request failed: $e', tag: 'import');
+    } catch (_) {
+      try {
+        final status = await Permission.storage.request();
+        if (!status.isGranted && !status.isPermanentlyDenied) {
+          AppLogger.warning('Storage permission not granted; import may fail',
+              tag: 'import');
+        }
+      } catch (e) {
+        AppLogger.warning('Permission request failed: $e', tag: 'import');
+      }
     }
   }
 

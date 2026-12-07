@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
+import 'package:permission_handler/permission_handler.dart';
 
 import 'package:music_player/app/app.dart';
 import 'package:music_player/app/bootstrap.dart';
@@ -12,6 +13,7 @@ import 'package:music_player/core/services/data_mover.dart';
 import 'package:music_player/database/database.dart';
 import 'package:music_player/database/repositories/playlist_settings_history_repository.dart';
 import 'package:music_player/features/diagnostics/presentation/diagnostics_screen.dart';
+import 'package:music_player/features/media_import/domain/music_folder_service.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -26,6 +28,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   String? _lastBackup;
   bool _busy = false;
   String? _defaultRoot;
+  String? _musicFolder;
+  bool _rescanning = false;
 
   @override
   void initState() {
@@ -44,11 +48,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final maxConcurrent =
         int.tryParse(await settings.get('downloads.maxConcurrent') ?? '') ?? 3;
     final defRoot = await defaultAppRoot();
+    final musicFolder =
+        await ref.read(musicFolderProvider).getFolder();
     if (mounted) {
       setState(() {
         _lastBackup = last;
         _maxConcurrent = [1, 2, 3, 5].contains(maxConcurrent) ? maxConcurrent : 3;
         _defaultRoot = defRoot;
+        _musicFolder = musicFolder;
       });
       ref.read(themeModeProvider.notifier).state = _themeMode;
     }
@@ -158,6 +165,120 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     setState(() => _themeMode = mode);
   }
 
+  /// Ensures the app can read arbitrary folders on Android 11+ (the
+  /// "All files access" system screen). Returns true when access is
+  /// available (always true on other platforms).
+  Future<bool> _ensureFolderAccess() async {
+    if (!Platform.isAndroid) return true;
+    var status = await Permission.manageExternalStorage.request();
+    if (status.isGranted) return true;
+    if (!mounted) return false;
+    final open = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Folder access needed'),
+        content: const Text(
+            'To read the music folder you choose, allow "All files access" '
+            'for this app on the next screen, then come back and pick the '
+            'folder again.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Open settings')),
+        ],
+      ),
+    );
+    if (open == true) await openAppSettings();
+    return false;
+  }
+
+  /// Picks the root music folder, remembers it and scans it right away.
+  Future<void> _chooseMusicFolder() async {
+    if (!await _ensureFolderAccess() || !mounted) return;
+    final picked = await FilePicker.platform.getDirectoryPath();
+    if (picked == null || !mounted) return;
+    final path = MusicFolderService.resolvePickedFolder(picked);
+    if (path == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Pick a folder inside internal storage — '
+                'SD-card folders cannot be mapped to a path.')));
+      }
+      return;
+    }
+    if (!Directory(path).existsSync()) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('That folder does not exist: $path')));
+      }
+      return;
+    }
+    await ref.read(musicFolderProvider).setFolder(path);
+    setState(() => _musicFolder = path);
+    await _rescanMusicFolder();
+  }
+
+  /// Scans the configured music folder for new files (blocking progress
+  /// dialog) and reports the outcome.
+  Future<void> _rescanMusicFolder() async {
+    if (_rescanning || !mounted) return;
+    setState(() => _rescanning = true);
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: const [
+            CircularProgressIndicator(),
+            SizedBox(height: 16),
+            Text('Scanning your music folder…'),
+          ],
+        ),
+      ),
+    );
+    String? message;
+    try {
+      final result = await ref.read(musicFolderProvider).rescan();
+      message = 'Scan done — ${result.summary}';
+    } catch (e) {
+      message = 'Scan failed: $e';
+    }
+    if (mounted) Navigator.of(context).pop(); // dismiss progress dialog
+    if (mounted) setState(() => _rescanning = false);
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  /// Forgets the music folder. Library and files are untouched.
+  Future<void> _forgetMusicFolder() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Stop using this music folder?'),
+        content: const Text(
+            'The app will no longer scan the folder or add new files to '
+            'your library. Already-imported music is not affected.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Keep')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Stop using')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await ref.read(musicFolderProvider).clear();
+    setState(() => _musicFolder = null);
+  }
+
   Future<void> _createBackup() async {
     setState(() => _busy = true);
     try {
@@ -250,6 +371,41 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               onSelectionChanged: (s) => _setThemeMode(s.first),
             ),
           ),
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: Text('Music folder', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+          ListTile(
+            leading: const Icon(Icons.folder_copy_outlined),
+            title: const Text('Root music folder'),
+            subtitle: Text(
+              _musicFolder ??
+                  'Not set — pick a folder, drop music into it, and the app '
+                  'adds everything to your library automatically.',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: _musicFolder == null
+                ? const Icon(Icons.add)
+                : IconButton(
+                    icon: _rescanning
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.refresh),
+                    tooltip: 'Rescan now',
+                    onPressed: _rescanning ? null : _rescanMusicFolder,
+                  ),
+            onTap: _chooseMusicFolder,
+          ),
+          if (_musicFolder != null)
+            ListTile(
+              leading: const Icon(Icons.folder_off_outlined),
+              title: const Text('Stop using this folder'),
+              subtitle: const Text('The library keeps everything already imported'),
+              onTap: _forgetMusicFolder,
+            ),
           const Padding(
             padding: EdgeInsets.all(16),
             child: Text('Downloads', style: TextStyle(fontWeight: FontWeight.bold)),

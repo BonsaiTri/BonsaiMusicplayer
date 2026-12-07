@@ -4,6 +4,21 @@ Offline-first, cross-platform music player built with Flutter/Dart.
 Targets Windows, macOS, Linux, and Android. No cloud dependency — the entire
 library, metadata, and playback live on local disk.
 
+## Music folder
+
+Pick one root folder (Settings → Music folder → Root music folder). Drop
+audio files there — including sub-folders — and the app indexes them into
+the library automatically:
+
+- a **Rescan now** button in Settings, and an **incremental rescan at every
+  startup** (files already in the library with unchanged size are skipped
+  without re-hashing),
+- on Android 11+, grant "All files access" once when prompted so arbitrary
+  folders are readable.
+
+Playlists, favorites, search and history build on top of whatever the folder
+scan finds.
+
 ## Architecture
 
 - **Persistence**: Drift (SQLite + FTS5 full-text search). String UUIDs for all

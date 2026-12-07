@@ -21,6 +21,7 @@ import 'package:music_player/database/repositories/playlist_settings_history_rep
 import 'package:music_player/features/downloader/domain/download_engine.dart';
 import 'package:music_player/features/downloader/domain/download_guard.dart';
 import 'package:music_player/features/media_import/domain/import_service.dart';
+import 'package:music_player/features/media_import/domain/music_folder_service.dart';
 import 'package:music_player/features/player/domain/playback_controller.dart';
 import 'package:music_player/features/search/domain/search_provider.dart';
 import 'package:path_provider/path_provider.dart';
@@ -86,6 +87,18 @@ final fileServiceProvider =
     Provider<FileService>((ref) => ref.watch(appDepsProvider).files);
 final playerProvider =
     Provider<PlaybackController>((ref) => ref.watch(appDepsProvider).player);
+
+/// Folder-first library: the user's chosen root music folder and its
+/// incremental rescan.
+final musicFolderProvider = Provider<MusicFolderService>((ref) {
+  final deps = ref.watch(appDepsProvider);
+  return MusicFolderService(
+    settings: deps.settings,
+    importer: deps.importer,
+    tracks: deps.tracks,
+    files: deps.files,
+  );
+});
 
 /// File-level database recovery (M8): quarantines the current database file
 /// (plus any stale WAL/SHM sidecars) and restores the newest backup snapshot
@@ -300,6 +313,27 @@ Future<ProviderContainer> bootstrap() async {
   }
 
   AppLogger.info('Bootstrap complete', tag: 'bootstrap');
+
+  // Folder-first library: when a music folder is configured, rescan it
+  // incrementally in the background (unchanged files are skipped without
+  // hashing). Fire-and-forget: never blocks startup.
+  final musicFolder = MusicFolderService(
+    settings: settings,
+    importer: importer,
+    tracks: tracks,
+    files: files,
+  );
+  musicFolder.getFolder().then((folder) {
+    if (folder == null) return null;
+    return musicFolder.rescan().then((result) {
+      AppLogger.info(
+          'Startup music-folder rescan ($folder): ${result.summary}',
+          tag: 'library');
+    });
+  }).catchError((Object e) {
+    AppLogger.warning('Startup music-folder rescan failed: $e', tag: 'library');
+  });
+
   return ProviderContainer(
     overrides: [appDepsProvider.overrideWithValue(deps)],
   );
