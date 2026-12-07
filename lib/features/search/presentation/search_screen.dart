@@ -106,21 +106,6 @@ class _LibrarySearchBodyState extends ConsumerState<LibrarySearchBody> {
     });
   }
 
-  Future<void> _queueDownload(RemoteSearchResult r) async {
-    final uri = r.downloadUri;
-    if (uri == null) return;
-    final title = r.title.replaceAll(RegExp(r'[^a-zA-Z0-9 _-]'), '').trim();
-    await ref.read(appDepsProvider).downloader.queue(
-      url: uri.toString(),
-      title: title.isEmpty ? r.title : title,
-      artist: r.artist,
-    );
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Queued for download.')));
-    }
-  }
-
   /// Duplicate check against the local library (spec §6.5).
   Future<bool> _inLibrary(RemoteSearchResult r) async {
     final matches = await ref
@@ -210,7 +195,6 @@ class _LibrarySearchBodyState extends ConsumerState<LibrarySearchBody> {
                           itemBuilder: (_, i) =>
                               _RemoteResultTile(
                                 result: _remoteResults[i],
-                                onQueueDownload: _queueDownload,
                                 inLibraryChecker: _inLibrary,
                               ),
                         )
@@ -242,12 +226,10 @@ class _LibrarySearchBodyState extends ConsumerState<LibrarySearchBody> {
 class _RemoteResultTile extends StatefulWidget {
   const _RemoteResultTile({
     required this.result,
-    required this.onQueueDownload,
     required this.inLibraryChecker,
   });
 
   final RemoteSearchResult result;
-  final Future<void> Function(RemoteSearchResult) onQueueDownload;
   final Future<bool> Function(RemoteSearchResult) inLibraryChecker;
 
   @override
@@ -294,12 +276,6 @@ class _RemoteResultTileState extends State<_RemoteResultTile> {
             const Padding(
               padding: EdgeInsets.only(right: 8),
               child: Text('In library', style: TextStyle(fontSize: 12)),
-            ),
-          if (r.downloadUri != null)
-            IconButton(
-              icon: const Icon(Icons.download_outlined),
-              tooltip: 'Queue download',
-              onPressed: () => widget.onQueueDownload(r),
             ),
         ],
       ),

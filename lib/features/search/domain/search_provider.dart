@@ -1,6 +1,6 @@
 /// Spec §6.5: provider abstraction for external music sources.
 ///
-/// External metadata/download providers are pluggable: implement
+/// External metadata providers are pluggable: implement
 /// [MusicSourceProvider], register instances in [AppDependencies.sources],
 /// and the Search screen picks them up automatically — no restructuring
 /// of the application is required to add or replace a source.
@@ -17,7 +17,6 @@ class RemoteSearchResult {
     this.durationMs,
     this.artworkUri,
     required this.sourceId,
-    this.downloadUri,
   });
 
   /// Stable identifier of the result within its source.
@@ -33,15 +32,11 @@ class RemoteSearchResult {
   /// Optional artwork image (displayed in search results).
   final Uri? artworkUri;
 
-  /// Optional direct-media URL that the download engine can enqueue.
-  /// Null means the source offers metadata only.
-  final Uri? downloadUri;
-
   @override
   String toString() => 'RemoteSearchResult($title — $artist)';
 }
 
-/// A replaceable external music source (search + optional download).
+/// A replaceable external music source (metadata search).
 abstract class MusicSourceProvider {
   const MusicSourceProvider();
 

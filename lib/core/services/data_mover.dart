@@ -24,7 +24,6 @@ class DataMover {
   static const List<String> migratedDirs = [
     AppConstants.dirMusic,
     AppConstants.dirArtwork,
-    AppConstants.dirDownloads,
     AppConstants.dirBackups,
     AppConstants.dirCache,
   ];

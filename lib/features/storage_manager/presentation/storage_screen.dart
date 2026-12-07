@@ -24,7 +24,6 @@ class _StorageScreenState extends ConsumerState<StorageScreen> {
     final files = ref.read(appDepsProvider).files;
     final result = <String, int>{
       'Music': await files.directorySize(files.musicDir),
-      'Downloads': await files.directorySize(files.downloadsDir),
       'Artwork': await files.directorySize(files.artworkDir),
       'Cache': await files.directorySize(files.cacheDir),
       'Backups': await files.directorySize(files.backupsDir),

@@ -15,11 +15,8 @@ import 'package:music_player/core/services/file_lock_manager.dart';
 import 'package:music_player/core/services/file_service.dart';
 import 'package:music_player/core/services/metadata_service.dart';
 import 'package:music_player/database/database.dart';
-import 'package:music_player/database/repositories/download_repository.dart';
 import 'package:music_player/database/repositories/library_repository.dart';
 import 'package:music_player/database/repositories/playlist_settings_history_repository.dart';
-import 'package:music_player/features/downloader/domain/download_engine.dart';
-import 'package:music_player/features/downloader/domain/download_guard.dart';
 import 'package:music_player/features/media_import/domain/import_service.dart';
 import 'package:music_player/features/media_import/domain/music_folder_service.dart';
 import 'package:music_player/features/player/domain/playback_controller.dart';
@@ -40,7 +37,6 @@ class AppDependencies {
     required this.playlists,
     required this.settings,
     required this.history,
-    required this.downloads,
     required this.metadata,
     required this.artwork,
     required this.locks,
@@ -48,7 +44,6 @@ class AppDependencies {
     required this.backup,
     required this.diagnostics,
     required this.player,
-    required this.downloader,
     this.sources = const SearchProviderRegistry(const []),
   });
 
@@ -62,7 +57,6 @@ class AppDependencies {
   final PlaylistRepository playlists;
   final SettingsRepository settings;
   final HistoryRepository history;
-  final DownloadRepository downloads;
   final MetadataService metadata;
   final ArtworkService artwork;
   final FileLockManager locks;
@@ -70,7 +64,6 @@ class AppDependencies {
   final BackupService backup;
   final DiagnosticsService diagnostics;
   final PlaybackController player;
-  final DownloadEngine downloader;
 
   /// Registered external music sources (spec §6.5). Empty by default —
   /// local-only search; providers are enabled at bootstrap.
@@ -210,25 +203,8 @@ Future<ProviderContainer> bootstrap() async {
   final db = AppDatabase.withFile(dbFile);
   AppLogger.info('Database opened: ${dbFile.path}', tag: 'bootstrap');
 
-  // Startup recovery (spec 17.9): clean abandoned temp files and recover
-  // interrupted download tasks (persisted state must not sit in limbo).
+  // Startup recovery (spec 17.9): clean abandoned temp files.
   await files.cleanupAbandonedTemps();
-  final downloads = DownloadRepository(db);
-  final interrupted = await (db.select(db.downloadTasks)
-        ..where((t) => t.status.isInValues([
-              DownloadTaskStatus.preparing,
-              DownloadTaskStatus.downloading,
-              DownloadTaskStatus.processing,
-              DownloadTaskStatus.validating,
-            ])))
-      .get();
-  for (final task in interrupted) {
-    await downloads.updateStatus(task.id, DownloadTaskStatus.failed,
-        error: 'Interrupted by application exit at ${task.updatedAt}');
-    AppLogger.info(
-        'Recovered interrupted download ${task.id} -> FAILED (retryable)',
-        tag: 'recovery');
-  }
 
   // Automatic backup (M5): top up if the newest backup is >24h old and prune
   // old ones. Fire-and-forget so it never blocks boot; failures are logged.
@@ -262,22 +238,7 @@ Future<ProviderContainer> bootstrap() async {
   await player.restore();
 
   final settings = SettingsRepository(db);
-  // Spec §6.10: user-configurable queue limit (applied at startup).
-  final maxConcurrent = (int.tryParse(await settings.get('downloads.maxConcurrent') ?? '')
-          ?? AppConstants.maxConcurrentDownloads)
-      .clamp(1, 10);
   final playlists = PlaylistRepository(db);
-  final downloader = DownloadEngine(
-    downloads: downloads,
-    files: files,
-    importer: importer,
-    concurrency: maxConcurrent,
-    playlists: playlists,
-    // Keeps downloads alive in the background (Android foreground
-    // service); no-op on desktop.
-    guard: PlatformInfo.isAndroid ? AndroidDownloadGuard() : null,
-  );
-  await downloader.start();
 
   final deps = AppDependencies(
     root: root,
@@ -290,7 +251,6 @@ Future<ProviderContainer> bootstrap() async {
     playlists: playlists,
     settings: settings,
     history: HistoryRepository(db),
-    downloads: downloads,
     metadata: metadata,
     artwork: artwork,
     locks: locks,
@@ -298,7 +258,6 @@ Future<ProviderContainer> bootstrap() async {
     backup: backup,
     diagnostics: DiagnosticsService(files: files, db: db),
     player: player,
-    downloader: downloader,
   );
 
   // Desktop binary validation (no-op guarded on mobile).

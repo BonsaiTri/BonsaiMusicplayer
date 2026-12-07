@@ -18,7 +18,6 @@ class FileService {
   final String root;
 
   String get databaseDir => p.join(root, AppConstants.dirDatabase);
-  String get downloadsDir => p.join(root, AppConstants.dirDownloads);
   String get musicDir => p.join(root, AppConstants.dirMusic);
   String get artworkDir => p.join(root, AppConstants.dirArtwork);
   String get cacheDir => p.join(root, AppConstants.dirCache);
@@ -28,7 +27,7 @@ class FileService {
 
   /// Ensures the standard directory layout exists.
   Future<void> ensureDirectories() async {
-    final dirs = [root, databaseDir, downloadsDir, musicDir, artworkDir, cacheDir, binDir, backupsDir, tempDir];
+    final dirs = [root, databaseDir, musicDir, artworkDir, cacheDir, binDir, backupsDir, tempDir];
     for (final dir in dirs) {
       final d = Directory(dir);
       if (!await d.exists()) {

@@ -27,11 +27,6 @@ class MetadataException extends AppException {
       : super(category: 'metadata');
 }
 
-class DownloadException extends AppException {
-  const DownloadException(super.message, {super.cause})
-      : super(category: 'download');
-}
-
 class PlaybackException extends AppException {
   const PlaybackException(super.message, {super.cause})
       : super(category: 'playback');

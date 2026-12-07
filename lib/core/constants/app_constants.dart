@@ -10,7 +10,6 @@ class AppConstants {
 
   /// Storage layout relative to the application data root.
   static const String dirDatabase = 'database';
-  static const String dirDownloads = 'Downloads';
   static const String dirMusic = 'Music';
   static const String dirArtwork = 'Artwork';
   static const String dirCache = 'Cache';
@@ -25,5 +24,4 @@ class AppConstants {
   };
 
   static const int pageSize = 50;
-  static const int maxConcurrentDownloads = 3;
 }

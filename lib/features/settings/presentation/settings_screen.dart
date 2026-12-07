@@ -24,7 +24,6 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   ThemeMode _themeMode = ThemeMode.system;
-  int _maxConcurrent = 3;
   String? _lastBackup;
   bool _busy = false;
   String? _defaultRoot;
@@ -45,28 +44,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _ => ThemeMode.system,
     };
     final last = await settings.get('backup.lastPath');
-    final maxConcurrent =
-        int.tryParse(await settings.get('downloads.maxConcurrent') ?? '') ?? 3;
     final defRoot = await defaultAppRoot();
     final musicFolder =
         await ref.read(musicFolderProvider).getFolder();
     if (mounted) {
       setState(() {
         _lastBackup = last;
-        _maxConcurrent = [1, 2, 3, 5].contains(maxConcurrent) ? maxConcurrent : 3;
         _defaultRoot = defRoot;
         _musicFolder = musicFolder;
       });
       ref.read(themeModeProvider.notifier).state = _themeMode;
-    }
-  }
-
-  Future<void> _setMaxConcurrent(int value) async {
-    await ref.read(appDepsProvider).settings.set('downloads.maxConcurrent', '$value');
-    setState(() => _maxConcurrent = value);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Queue limit saved — applied on next launch.')));
     }
   }
 
@@ -80,7 +67,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('Move library data?'),
         content: Text(
-          'All music, artwork, downloads and backups will be copied to:\n\n$path\n\n'
+          'All music, artwork and backups will be copied to:\n\n$path\n\n'
           'The source data is left untouched until the app restarts on the new '
           'location. On Android, folders outside the app storage may need '
           'their permission re-granted after a restart.',
@@ -406,24 +393,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               subtitle: const Text('The library keeps everything already imported'),
               onTap: _forgetMusicFolder,
             ),
-          const Padding(
-            padding: EdgeInsets.all(16),
-            child: Text('Downloads', style: TextStyle(fontWeight: FontWeight.bold)),
-          ),
-          ListTile(
-            title: const Text('Max concurrent downloads'),
-            subtitle: const Text('Queue limit; applied on next launch'),
-            trailing: DropdownButton<int>(
-              value: _maxConcurrent,
-              items: const [1, 2, 3, 5]
-                  .map((v) => DropdownMenuItem(value: v, child: Text('$v')))
-                  .toList(),
-              onChanged: (v) {
-                if (v == null) return;
-                _setMaxConcurrent(v);
-              },
-            ),
-          ),
           const Padding(
             padding: EdgeInsets.all(16),
             child: Text('Storage', style: TextStyle(fontWeight: FontWeight.bold)),

@@ -2,7 +2,7 @@
 /// lowercase, punctuation-free, with short trailing parentheticals like
 /// "(official music video)" or "(live)" removed.
 ///
-/// Used by the download engine (duplicate prevention) and the library
+/// Used by the library
 /// duplicate cleanup so both agree on what "the same song" means.
 String songKey(String raw) {
   var s = raw.trim().toLowerCase();

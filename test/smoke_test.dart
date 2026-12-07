@@ -22,10 +22,8 @@ import 'package:music_player/core/services/file_lock_manager.dart';
 import 'package:music_player/core/services/file_service.dart';
 import 'package:music_player/core/services/metadata_service.dart';
 import 'package:music_player/database/database.dart';
-import 'package:music_player/database/repositories/download_repository.dart';
 import 'package:music_player/database/repositories/library_repository.dart';
 import 'package:music_player/database/repositories/playlist_settings_history_repository.dart';
-import 'package:music_player/features/downloader/domain/download_engine.dart';
 import 'package:music_player/features/media_import/domain/import_service.dart';
 import 'package:music_player/features/player/domain/playback_controller.dart';
 import 'package:music_player/shared/themes/app_theme.dart';
@@ -59,8 +57,6 @@ Future<ProviderContainer> makeContainer() async {
   );
   final player =
       PlaybackController(stateDir: files.databaseDir, tracksRepo: tracks);
-  final downloader = DownloadEngine(
-      downloads: DownloadRepository(db), files: files, importer: importer);
 
   final deps = AppDependencies(
     root: root,
@@ -73,7 +69,6 @@ Future<ProviderContainer> makeContainer() async {
     playlists: PlaylistRepository(db),
     settings: SettingsRepository(db),
     history: HistoryRepository(db),
-    downloads: DownloadRepository(db),
     metadata: metadata,
     artwork: artwork,
     locks: locks,
@@ -81,7 +76,6 @@ Future<ProviderContainer> makeContainer() async {
     backup: BackupService(files: files, db: db),
     diagnostics: DiagnosticsService(files: files, db: db),
     player: player,
-    downloader: downloader,
   );
   return ProviderContainer(
     overrides: [appDepsProvider.overrideWithValue(deps)],

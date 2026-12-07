@@ -8,7 +8,6 @@ import 'package:music_player/app/bootstrap.dart';
 import 'package:music_player/core/constants/app_constants.dart';
 import 'package:music_player/core/platform/platform_info.dart';
 import 'package:music_player/database/database.dart';
-import 'package:music_player/features/downloader/presentation/downloads_screen.dart';
 import 'package:music_player/features/favorites/presentation/favorites_screen.dart';
 import 'package:music_player/features/listening_history/presentation/history_screen.dart';
 import 'package:music_player/features/library/presentation/albums_screen.dart';
@@ -33,15 +32,14 @@ class Page {
   static const int home = 0;
   static const int library = 1;
   static const int search = 2;
-  static const int downloads = 3;
-  static const int settings = 4;
-  static const int albums = 5;
-  static const int artists = 6;
-  static const int genres = 7;
-  static const int playlists = 8;
-  static const int favorites = 9;
-  static const int history = 10;
-  static const int storage = 11;
+  static const int settings = 3;
+  static const int albums = 4;
+  static const int artists = 5;
+  static const int genres = 6;
+  static const int playlists = 7;
+  static const int favorites = 8;
+  static const int history = 9;
+  static const int storage = 10;
 }
 
 class _NavItem {
@@ -73,7 +71,6 @@ class _AppShellState extends ConsumerState<AppShell> {
     _NavItem('Home', Icons.home_outlined, Page.home),
     _NavItem('Library', Icons.library_music_outlined, Page.library),
     _NavItem('Playlists', Icons.playlist_play_outlined, Page.playlists),
-    _NavItem('Downloads', Icons.download_outlined, Page.downloads),
     _NavItem('Settings', Icons.settings_outlined, Page.settings),
   ];
 
@@ -85,8 +82,6 @@ class _AppShellState extends ConsumerState<AppShell> {
         return const LibraryScreen();
       case Page.search:
         return const SearchScreen();
-      case Page.downloads:
-        return const DownloadsScreen();
       case Page.settings:
         return const SettingsScreen();
       case Page.albums:

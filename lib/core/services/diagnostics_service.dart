@@ -39,7 +39,6 @@ class DiagnosticsService {
     }
 
     buffer.writeln('\n## Storage usage');
-    buffer.writeln('- Downloads: ${(await files.directorySize(files.downloadsDir) / 1048576).toStringAsFixed(1)} MB');
     buffer.writeln('- Artwork: ${(await files.directorySize(files.artworkDir) / 1048576).toStringAsFixed(1)} MB');
     buffer.writeln('- Cache: ${(await files.directorySize(files.cacheDir) / 1048576).toStringAsFixed(1)} MB');
     return buffer.toString();

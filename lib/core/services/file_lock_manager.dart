@@ -1,7 +1,7 @@
 import 'package:music_player/core/errors/app_exceptions.dart';
 import 'package:music_player/core/logging/app_logger.dart';
 
-/// Coordinates filesystem access with the player, scanner, downloader and
+/// Coordinates filesystem access with the player, scanner and
 /// metadata extractor.
 ///
 /// Uses reference-counted "access leases" keyed by canonical path. Destructive

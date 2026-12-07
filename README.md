@@ -31,16 +31,13 @@ scan finds.
   shipped in v1 — see *Design notes*); SHA-256 content hashing for duplicate
   detection.
 - **Search sources**: pluggable `MusicSourceProvider` abstraction (§6.5) with a
-  source picker, remote artwork, duplicate flags, and queue-download; empty
-  by default (fully offline-first).
+  source picker, remote artwork and duplicate flags; empty by default
+  (fully offline-first).
 - **Desktop drag-and-drop** import of files/folders; **Android** storage
   permission flow for file imports.
-- **Downloads**: pluggable source protocol with a queue executor
-  (`features/downloader/domain/download_engine.dart`) — resumable queue,
-  concurrent transfers, pause/cancel, on-disk validation of imported audio,
-  **M3U/M3U8 playlist download** (paste a playlist URL and every track is
-  queued automatically). Direct http(s) media URLs only — no third-party
-  ripping backends.
+- **No downloading.** The app has no network access at all (no INTERNET
+  permission) — music only enters the library through the music folder or
+  explicit file import.
 - **Resilience**: verified auto-backups (retention 5) at boot, a recovery
   screen that quarantines a corrupt database and restores the newest backup.
 
@@ -100,8 +97,8 @@ Required Android SDK packages (via `sdkmanager`):
 
 - **smoke** — boots the real dependency graph against a real Drift database,
   pumps the app shell, verifies migrations, repository queries, FTS search.
-- **download_engine** — the download queue against a real local `HttpServer`
-  (progress, completion, concurrency, pause, cancel, resume, retry).
+- **music_folder** — folder-first library: initial scan, incremental
+  rescan (unchanged files skipped), new/changed file pickup, SAF URI mapping.
 - **lifecycle** — `flushState` safety, playback-state JSON round-trip,
   corrupted-state tolerance, full `MusicPlayerApp` lifecycle sweep.
 - **backup_service** — auto-backup staleness, retention pruning,
@@ -132,12 +129,11 @@ on virtually every target via a package manager or Homebrew.
 
 ### Pluggable search sources (§6.5)
 
-External metadata/download sources implement `MusicSourceProvider`
+External metadata sources implement `MusicSourceProvider`
 (`lib/features/search/domain/search_provider.dart`) and are registered in
 `AppDependencies.sources` at bootstrap. The Search screen shows a source
 picker (Library by default + registered providers), renders remote results
-with artwork, flags duplicates already in the local library, and offers
-"queue download" for results that expose a direct media URL. The default
+with artwork, and flags duplicates already in the local library. The default
 registry is empty, keeping the app fully local/offline-first.
 
 - **Interruption policy** (spec 17.3): transient interruptions pause playback

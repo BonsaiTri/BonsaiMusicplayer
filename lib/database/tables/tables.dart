@@ -10,19 +10,6 @@ enum FileAvailability {
   corrupted,
 }
 
-/// Lifecycle state of a download task (persisted in the database).
-enum DownloadTaskStatus {
-  queued,
-  preparing,
-  downloading,
-  processing,
-  validating,
-  completed,
-  failed,
-  cancelled,
-  paused,
-}
-
 class Artists extends Table {
   TextColumn get id => text().named('id')();
   TextColumn get name => text().named('name')();
@@ -154,44 +141,6 @@ class PlaybackHistory extends Table {
   DateTimeColumn get playedAt => dateTime().named('played_at')();
   IntColumn get positionMs =>
       integer().withDefault(const Constant(0)).named('position_ms')();
-
-  @override
-  Set<Column> get primaryKey => {id};
-}
-
-@TableIndex(name: 'download_tasks_status', columns: {#status})
-class DownloadTasks extends Table {
-  TextColumn get id => text().named('id')();
-  /// Associated library track once registered (nullable while downloading).
-  TextColumn get trackId =>
-      text().nullable().named('track_id').references(Tracks, #id, onDelete: KeyAction.cascade)();
-  /// Owning playlist when the task came from a playlist download. Deleting
-  /// the playlist keeps the task (and its track) — the link just goes away.
-  TextColumn get playlistId =>
-      text().nullable()
-          .named('playlist_id')
-          .references(Playlists, #id, onDelete: KeyAction.setNull)();
-  TextColumn get url => text().named('url')();
-  TextColumn get title => text().named('title')();
-  TextColumn get artist =>
-      text().withDefault(const Constant('Unknown Artist'))();
-  TextColumn get album => text().withDefault(const Constant('Unknown Album'))();
-  IntColumn get status =>
-      intEnum<DownloadTaskStatus>()
-          .withDefault(const Constant(0)) // DownloadTaskStatus.queued
-          ();
-  IntColumn get priority => integer().withDefault(const Constant(0))();
-  RealColumn get progress => real().withDefault(const Constant(0.0))();
-  IntColumn get bytesExpected => integer().nullable().named('bytes_expected')();
-  IntColumn get bytesDone =>
-      integer().withDefault(const Constant(0)).named('bytes_done')();
-  IntColumn get speedBps =>
-      integer().withDefault(const Constant(0)).named('speed_bps')();
-  TextColumn get error => text().nullable()();
-  TextColumn get tempPath => text().nullable().named('temp_path')();
-  TextColumn get finalPath => text().nullable().named('final_path')();
-  DateTimeColumn get createdAt => dateTime().named('created_at')();
-  DateTimeColumn get updatedAt => dateTime().named('updated_at')();
 
   @override
   Set<Column> get primaryKey => {id};
